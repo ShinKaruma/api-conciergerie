@@ -35,7 +35,8 @@ RUN COMPOSER_ALLOW_SUPERUSER=1 composer install \
 COPY . .
 
 # Préparation des répertoires persistants
-RUN mkdir -p var config/jwt \
+RUN touch .env \
+    && mkdir -p var config/jwt \
     && chown -R www-data:www-data var config/jwt
 
 # Configuration PHP de développement
