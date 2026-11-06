@@ -18,11 +18,7 @@ services:
       JWT_PASSPHRASE: ${JWT_PASSPHRASE}
       CORS_ALLOW_ORIGIN: ${CORS_ALLOW_ORIGIN}
     volumes:
-      - type: bind
-        source: ../..
-        target: /var/www/html
       - api_var:/var/www/html/var
-      - api_vendor:/var/www/html/vendor
       - jwt_keys:/var/www/html/config/jwt
     networks:
       - frontend
@@ -34,17 +30,13 @@ services:
     cpus: 1.5
 
   gateway:
-    image: nginx:1.28-alpine
+    build:
+      context: ../..
+      dockerfile: docker/workshop/Dockerfile.nginx
     container_name: workshop-gateway
     restart: unless-stopped
     ports:
       - "192.168.3.128:8080:80"
-    volumes:
-      - type: bind
-        source: ../..
-        target: /var/www/html
-        read_only: true
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     networks:
       - frontend
     depends_on:
@@ -84,5 +76,4 @@ networks:
 volumes:
   database_data:
   api_var:
-  api_vendor:
   jwt_keys:

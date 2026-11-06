@@ -1,0 +1,10 @@
+
+.git
+.github
+.env
+.env.*
+!.env.example
+docker/workshop/.env
+vendor/
+var/
+config/jwt/*.pem

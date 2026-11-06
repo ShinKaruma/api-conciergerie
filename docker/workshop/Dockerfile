@@ -5,6 +5,7 @@ FROM php:8.3-fpm-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     unzip \
+    openssl \
     libicu-dev \
     libpq-dev \
     libonig-dev \
@@ -21,7 +22,7 @@ COPY --from=composer:2.10.3 /usr/bin/composer /usr/bin/composer
 
 WORKDIR /var/www/html
 
-# Installation des dépendances depuis le lockfile
+# Installation des dépendances
 COPY composer.json composer.lock symfony.lock ./
 
 RUN COMPOSER_ALLOW_SUPERUSER=1 composer install \
@@ -30,7 +31,10 @@ RUN COMPOSER_ALLOW_SUPERUSER=1 composer install \
     --no-progress \
     --no-scripts
 
-# Préparation des volumes persistants
+# Intégration du code Symfony dans l'image
+COPY . .
+
+# Préparation des répertoires persistants
 RUN mkdir -p var config/jwt \
     && chown -R www-data:www-data var config/jwt
 
