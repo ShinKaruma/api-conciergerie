@@ -1,4 +1,3 @@
-
 services:
   api:
     build:
@@ -39,6 +38,7 @@ services:
       - "192.168.3.128:8080:80"
     networks:
       - frontend
+      - ingress
     depends_on:
       - api
     mem_limit: 256m
@@ -72,6 +72,8 @@ networks:
     internal: true
   backend:
     internal: true
+  ingress:
+    driver: bridge
 
 volumes:
   database_data:
