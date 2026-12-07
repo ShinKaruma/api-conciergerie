@@ -54,7 +54,9 @@ final class PrestationService
             ->setTarifUnitaireApplique(
                 $service->getTarif()
             )
-            ->setStatut(StatutPrestation::PREVUE);
+            ->setStatut(StatutPrestation::PREVUE)
+            ->setCreePar($user)
+            ->setDateCreation(new \DateTimeImmutable());
 
         $location->addService($prestation);
 
@@ -135,7 +137,10 @@ final class PrestationService
             );
         }
 
-        $prestation->setStatut(StatutPrestation::ANNULEE);
+        $prestation
+            ->setStatut(StatutPrestation::ANNULEE)
+            ->setAnnulePar($user)
+            ->setDateAnnulation(new \DateTimeImmutable());
 
         return $prestation;
     }

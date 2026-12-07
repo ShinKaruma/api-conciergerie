@@ -78,6 +78,20 @@ class LocationService
     #[ORM\JoinColumn(nullable: true)]
     private ?Concierge $realisePar = null;
 
+    #[ORM\ManyToOne]
+    #[ORM\JoinColumn(nullable: true, onDelete: 'SET NULL')]
+    private ?User $creePar = null;
+
+    #[ORM\Column(type: Types::DATETIME_IMMUTABLE, nullable: true)]
+    private ?\DateTimeImmutable $dateCreation = null;
+
+    #[ORM\ManyToOne]
+    #[ORM\JoinColumn(nullable: true, onDelete: 'SET NULL')]
+    private ?User $annulePar = null;
+
+    #[ORM\Column(type: Types::DATETIME_IMMUTABLE, nullable: true)]
+    private ?\DateTimeImmutable $dateAnnulation = null;
+
     public function getId(): ?int
     {
         return $this->id;
@@ -211,6 +225,56 @@ class LocationService
         ?Concierge $concierge
     ): static {
         $this->realisePar = $concierge;
+        return $this;
+    }
+
+    public function getCreePar(): ?User
+    {
+        return $this->creePar;
+    }
+
+    public function setCreePar(?User $creePar): static
+    {
+        $this->creePar = $creePar;
+
+        return $this;
+    }
+
+    public function getDateCreation(): ?\DateTimeImmutable
+    {
+        return $this->dateCreation;
+    }
+
+    public function setDateCreation(
+        ?\DateTimeImmutable $dateCreation
+    ): static {
+        $this->dateCreation = $dateCreation;
+
+        return $this;
+    }
+
+    public function getAnnulePar(): ?User
+    {
+        return $this->annulePar;
+    }
+
+    public function setAnnulePar(?User $annulePar): static
+    {
+        $this->annulePar = $annulePar;
+
+        return $this;
+    }
+
+    public function getDateAnnulation(): ?\DateTimeImmutable
+    {
+        return $this->dateAnnulation;
+    }
+
+    public function setDateAnnulation(
+        ?\DateTimeImmutable $dateAnnulation
+    ): static {
+        $this->dateAnnulation = $dateAnnulation;
+
         return $this;
     }
 }
