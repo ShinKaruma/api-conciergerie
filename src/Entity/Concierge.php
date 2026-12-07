@@ -48,7 +48,10 @@ class Concierge
     private ?int $id = null;
 
     // Relation plus lisible
-    #[ORM\OneToOne(cascade: ['persist', 'remove'])]
+    #[ORM\OneToOne(
+    inversedBy: 'concierge',
+    cascade: ['persist', 'remove']
+    )]
     #[ORM\JoinColumn(name: 'id_user', nullable: false)]
     #[ApiProperty(readableLink: true)]
     #[Groups(['concierge:detail', 'concierge:list'])]

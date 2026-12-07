@@ -7,6 +7,7 @@ use App\Repository\ProprietaireRepository;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Doctrine\ORM\Mapping as ORM;
+use Symfony\Component\Serializer\Annotation\MaxDepth;
 use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
 use ApiPlatform\Metadata\QueryParameter;
 use ApiPlatform\Metadata\GetCollection;
@@ -43,7 +44,11 @@ class Proprietaire
     #[Groups(['user:me', 'proprietaire:detail', 'proprietaire:list', 'appartement:detail', 'appartement:list'])]
     private ?string $couleur = null;
 
-    #[ORM\OneToOne(cascade: ['persist', 'remove'])]
+    #[ORM\OneToOne(
+    inversedBy: 'proprietaire',
+    cascade: ['persist', 'remove']
+    )]
+    #[ORM\JoinColumn(name: 'id_user', nullable: false)]
     #[ApiProperty(readableLink: true)]
     #[MaxDepth(1)]
     #[Groups(['proprietaire:detail', 'proprietaire:list', 'appartement:detail', 'appartement:list'])]

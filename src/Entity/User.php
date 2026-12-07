@@ -67,11 +67,11 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     #[Groups(['user:read', 'user:me', 'conciergerie:detail', 'proprietaire:list', 'concierge:list'])]
     private ?string $typeUser;   
 
-    #[ORM\OneToOne(inversedBy: 'user', targetEntity: Proprietaire::class)]
+    #[ORM\OneToOne(mappedBy: 'user', targetEntity: Proprietaire::class)]
     #[Groups(['user:me'])]
     private ?Proprietaire $proprietaire = null;
 
-    #[ORM\OneToOne(inversedBy: 'user', targetEntity: Concierge::class)]
+    #[ORM\OneToOne(mappedBy: 'user', targetEntity: Concierge::class)]
     #[Groups(['user:me'])]
     private ?Concierge $concierge = null;
 
@@ -187,5 +187,15 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
         $this->typeUser = $typeUser;
 
         return $this;
+    }
+
+    public function getProprietaire(): ?Proprietaire
+    {
+        return $this->proprietaire;
+    }
+
+    public function getConcierge(): ?Concierge
+    {
+        return $this->concierge;
     }
 }
