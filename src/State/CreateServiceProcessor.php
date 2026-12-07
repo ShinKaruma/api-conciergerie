@@ -5,9 +5,9 @@ namespace App\State;
 use ApiPlatform\Metadata\Operation;
 use ApiPlatform\State\ProcessorInterface;
 use App\Dto\CreateServiceInput;
+use App\Service\CatalogueService;
 use App\Entity\Service;
 use App\Entity\User;
-use App\Enum\TypeTarification;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
@@ -16,8 +16,9 @@ use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 final class CreateServiceProcessor implements ProcessorInterface
 {
     public function __construct(
-        private readonly Security $security,
-        private readonly EntityManagerInterface $em
+    private readonly Security $security,
+    private readonly EntityManagerInterface $em,
+    private readonly CatalogueService $catalogueService
     ) {
     }
 
@@ -43,7 +44,6 @@ final class CreateServiceProcessor implements ProcessorInterface
         }
 
         $type = $data->typeTarification;
-        $tarif = $data->tarif;
 
         if ($type === null) {
             throw new UnprocessableEntityHttpException(
@@ -51,29 +51,10 @@ final class CreateServiceProcessor implements ProcessorInterface
             );
         }
 
-        if (
-            in_array(
-                $type,
-                [
-                    TypeTarification::UNITE,
-                    TypeTarification::HORAIRE
-                ],
-                true
-            )
-            && $tarif === null
-        ) {
-            throw new UnprocessableEntityHttpException(
-                'Un tarif est obligatoire pour ce type de tarification.'
-            );
-        }
-
-        if ($type === TypeTarification::GRATUIT) {
-            $tarif = 0;
-        }
-
-        if ($type === TypeTarification::PERSONNALISE) {
-            $tarif = null;
-        }
+        $tarif = $this->catalogueService->normaliserTarif(
+            $type,
+            $data->tarif
+        );
 
         $service = (new Service())
             ->setConciergerie($user->getConciergerie())

@@ -10,6 +10,10 @@ use App\Repository\ServiceRepository;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 use ApiPlatform\Metadata\Post;
+use ApiPlatform\Metadata\Patch;
+use App\State\UpdateServiceProcessor;
+use Symfony\Component\Serializer\Annotation\Groups;
+use Symfony\Component\Validator\Constraints as Assert;
 use App\Dto\CreateServiceInput;
 use App\State\CreateServiceProcessor;
 
@@ -23,6 +27,17 @@ use App\State\CreateServiceProcessor;
             input: CreateServiceInput::class,
             processor: CreateServiceProcessor::class,
             denormalizationContext: [
+                'allow_extra_attributes' => false
+            ]
+        ),
+        new Patch(
+            security: "is_granted('ROLE_USER') and user.getTypeUser() == 'CONCIERGE' and is_granted('DATA_ACCESS', object)",
+            inputFormats: [
+                'json' => ['application/merge-patch+json']
+            ],
+            processor: UpdateServiceProcessor::class,
+            denormalizationContext: [
+                'groups' => ['service:patch'],
                 'allow_extra_attributes' => false
             ]
         )
@@ -40,24 +55,31 @@ class Service
     private ?Conciergerie $conciergerie = null;
 
     #[ORM\Column(length: 255)]
+    #[Groups(['service:patch'])]
+    #[Assert\NotBlank(normalizer: 'trim')]
+    #[Assert\Length(max: 255)]
     private ?string $nom = null;
 
     #[ORM\Column(type: Types::TEXT, nullable: true)]
+    #[Groups(['service:patch'])]
     private ?string $description = null;
 
-    #[ORM\Column(
-        enumType: TypeTarification::class
-    )]
-    private TypeTarification $typeTarification
-        = TypeTarification::UNITE;
+    #[ORM\Column(enumType: TypeTarification::class)]
+    #[Groups(['service:patch'])]
+    private TypeTarification $typeTarification = TypeTarification::UNITE;
 
     #[ORM\Column(nullable: true)]
+    #[Groups(['service:patch'])]
+    #[Assert\Range(min: 0, max: 2147483647)]
     private ?int $tarif = null;
 
     #[ORM\Column(nullable: true)]
+    #[Groups(['service:patch'])]
+    #[Assert\Range(min: 1, max: 2147483647)]
     private ?int $dureeEstimee = null;
 
     #[ORM\Column]
+    #[Groups(['service:patch'])]
     private bool $actif = true;
 
     public function getId(): ?int
