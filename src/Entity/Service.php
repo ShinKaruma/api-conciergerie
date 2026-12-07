@@ -3,12 +3,20 @@
 namespace App\Entity;
 
 use ApiPlatform\Metadata\ApiResource;
+use ApiPlatform\Metadata\Get;
+use ApiPlatform\Metadata\GetCollection;
+use App\Enum\TypeTarification;
 use App\Repository\ServiceRepository;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity(repositoryClass: ServiceRepository::class)]
-#[ApiResource]
+#[ApiResource(
+    operations: [
+        new Get(),
+        new GetCollection()
+    ]
+)]
 class Service
 {
     #[ORM\Id]
@@ -16,18 +24,46 @@ class Service
     #[ORM\Column]
     private ?int $id = null;
 
+    #[ORM\ManyToOne]
+    #[ORM\JoinColumn(nullable: false)]
+    private ?Conciergerie $conciergerie = null;
+
     #[ORM\Column(length: 255)]
     private ?string $nom = null;
 
-    #[ORM\Column]
-    private ?int $tarifLocataire = null;
+    #[ORM\Column(type: Types::TEXT, nullable: true)]
+    private ?string $description = null;
 
-    #[ORM\Column(type: Types::DECIMAL, precision: 4, scale: 2)]
-    private ?string $temps = null;
+    #[ORM\Column(
+        enumType: TypeTarification::class
+    )]
+    private TypeTarification $typeTarification
+        = TypeTarification::UNITE;
+
+    #[ORM\Column(nullable: true)]
+    private ?int $tarif = null;
+
+    #[ORM\Column(nullable: true)]
+    private ?int $dureeEstimee = null;
+
+    #[ORM\Column]
+    private bool $actif = true;
 
     public function getId(): ?int
     {
         return $this->id;
+    }
+
+    public function getConciergerie(): ?Conciergerie
+    {
+        return $this->conciergerie;
+    }
+
+    public function setConciergerie(
+        Conciergerie $conciergerie
+    ): static {
+        $this->conciergerie = $conciergerie;
+        return $this;
     }
 
     public function getNom(): ?string
@@ -41,25 +77,61 @@ class Service
         return $this;
     }
 
-    public function getTarifLocataire(): ?int
+    public function getDescription(): ?string
     {
-        return $this->tarifLocataire;
+        return $this->description;
     }
 
-    public function setTarifLocataire(int $tarifLocataire): static
-    {
-        $this->tarifLocataire = $tarifLocataire;
+    public function setDescription(
+        ?string $description
+    ): static {
+        $this->description = $description;
         return $this;
     }
 
-    public function getTemps(): ?string
+    public function getTypeTarification(): TypeTarification
     {
-        return $this->temps;
+        return $this->typeTarification;
     }
 
-    public function setTemps(string $temps): static
+    public function setTypeTarification(
+        TypeTarification $typeTarification
+    ): static {
+        $this->typeTarification = $typeTarification;
+        return $this;
+    }
+
+    public function getTarif(): ?int
     {
-        $this->temps = $temps;
+        return $this->tarif;
+    }
+
+    public function setTarif(?int $tarif): static
+    {
+        $this->tarif = $tarif;
+        return $this;
+    }
+
+    public function getDureeEstimee(): ?int
+    {
+        return $this->dureeEstimee;
+    }
+
+    public function setDureeEstimee(
+        ?int $dureeEstimee
+    ): static {
+        $this->dureeEstimee = $dureeEstimee;
+        return $this;
+    }
+
+    public function isActif(): bool
+    {
+        return $this->actif;
+    }
+
+    public function setActif(bool $actif): static
+    {
+        $this->actif = $actif;
         return $this;
     }
 }

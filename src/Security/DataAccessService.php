@@ -12,6 +12,7 @@ use App\Entity\Proprietaire;
 use App\Entity\User;
 use App\Entity\Concierge;
 use App\Entity\Conciergerie;
+use App\Entity\Service;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\QueryBuilder;
 
@@ -39,6 +40,7 @@ final class DataAccessService
             'proprietaire',
             'user',
         ],
+        Service::class => [],
         Locataire::class => [
             'appartement',
             'proprietaire',
@@ -145,7 +147,11 @@ final class DataAccessService
         // Un propriétaire ne consulte que ses données.
         if (
             $user->getTypeUser() === 'PROPRIETAIRE'
-            && $resourceClass !== Concierge::class
+            && !in_array(
+                $resourceClass,
+                [Concierge::class, Service::class],
+                true
+            )
         ) {
             $userParam = $generator
                 ->generateParameterName('currentUser');

@@ -13,6 +13,8 @@ use App\Entity\LocationService;
 use App\Entity\Proprietaire;
 use App\Entity\Service;
 use App\Entity\User;
+use App\Enum\TypeTarification;
+use App\Enum\StatutPrestation;
 use Doctrine\Bundle\FixturesBundle\Fixture;
 use Doctrine\Persistence\ObjectManager;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
@@ -31,21 +33,8 @@ final class WorkshopFixtures extends Fixture
         }
 
         $today = new \DateTimeImmutable('today', new \DateTimeZone('Europe/Paris'));
-        $services = [];
+        
 
-        // Catalogue global : Service ne possède pas de relation Conciergerie.
-        // Tarifs de test en unités entières, durée décimale indicative en heures.
-        foreach ([
-            ['Accueil', 25, '0.50'],
-            ['Départ', 25, '0.50'],
-            ['Ménage', 60, '2.00'],
-            ['Kit de linge', 15, '0.25'],
-            ['Remise de clés', 10, '0.25'],
-        ] as [$name, $price, $duration]) {
-            $service = (new Service())->setNom($name)->setTarifLocataire($price)->setTemps($duration);
-            $manager->persist($service);
-            $services[] = $service;
-        }
 
         $colors = ['#3366CC', '#CC6633', '#339966'];
         $serial = 0;
@@ -54,6 +43,33 @@ final class WorkshopFixtures extends Fixture
                 ->setNom('Conciergerie Test ' . $group)
                 ->setCodeSynchro($group === 'A' ? 'TST01' : 'TST02');
             $manager->persist($agency);
+            $services = [];
+
+            foreach ([
+                ['Accueil', TypeTarification::GRATUIT, 0, 30],
+                ['Départ', TypeTarification::UNITE, 2500, 30],
+                ['Ménage', TypeTarification::HORAIRE, 3000, 120],
+                ['Kit de linge', TypeTarification::UNITE, 1500, 15],
+                ['Intervention exceptionnelle',
+                    TypeTarification::PERSONNALISE, null, null],
+            ] as [$name, $type, $price, $duration]) {
+
+                // Tarifs volontairement différents entre A et B.
+                if ($group === 'B' && $price !== null && $price > 0) {
+                    $price += 500;
+                }
+
+                $service = (new Service())
+                    ->setConciergerie($agency)
+                    ->setNom($name)
+                    ->setTypeTarification($type)
+                    ->setTarif($price)
+                    ->setDureeEstimee($duration)
+                    ->setActif(true);
+
+                $manager->persist($service);
+                $services[] = $service;
+            }
 
             for ($i = 1; $i <= 2; ++$i) {
                 $user = $this->user($agency, 'concierge' . $i . '.' . strtolower($group), 'CONCIERGE', $password);
@@ -164,10 +180,21 @@ final class WorkshopFixtures extends Fixture
         }
 
         $manager->persist($location);
-        foreach ([$services[0], $services[1], $services[2]] as $service) {
-            $item = (new LocationService())->setService($service)->setQuantite(1);
-            $location->addService($item);
-            $manager->persist($item);
-        }
+        foreach ($services as $service) {
+        $item = (new LocationService())
+            ->setService($service)
+            ->setQuantite(1)
+            ->setNomServiceApplique($service->getNom())
+            ->setTypeTarificationApplique(
+                $service->getTypeTarification()
+            )
+            ->setTarifUnitaireApplique(
+                $service->getTarif()
+            )
+            ->setStatut(StatutPrestation::PREVUE);
+
+        $location->addService($item);
+        $manager->persist($item);
+        }   
     }
 }

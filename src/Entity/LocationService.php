@@ -3,11 +3,21 @@
 namespace App\Entity;
 
 use ApiPlatform\Metadata\ApiResource;
+use ApiPlatform\Metadata\Get;
+use ApiPlatform\Metadata\GetCollection;
+use App\Enum\StatutPrestation;
+use App\Enum\TypeTarification;
 use App\Repository\LocationServiceRepository;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity(repositoryClass: LocationServiceRepository::class)]
-#[ApiResource]
+#[ApiResource(
+    operations: [
+        new Get(),
+        new GetCollection()
+    ]
+)]
 class LocationService
 {
     #[ORM\Id]
@@ -24,7 +34,37 @@ class LocationService
     private ?Service $service = null;
 
     #[ORM\Column]
-    private ?int $quantite = null;
+    private int $quantite = 1;
+
+    #[ORM\Column(length: 255)]
+    private ?string $nomServiceApplique = null;
+
+    #[ORM\Column(enumType: TypeTarification::class)]
+    private TypeTarification $typeTarificationApplique
+        = TypeTarification::UNITE;
+
+    #[ORM\Column(nullable: true)]
+    private ?int $tarifUnitaireApplique = null;
+
+    #[ORM\Column(nullable: true)]
+    private ?int $montantTotal = null;
+
+    #[ORM\Column(nullable: true)]
+    private ?int $dureeReelle = null;
+
+    #[ORM\Column(enumType: StatutPrestation::class)]
+    private StatutPrestation $statut
+        = StatutPrestation::PREVUE;
+
+    #[ORM\Column(
+        type: Types::DATETIME_IMMUTABLE,
+        nullable: true
+    )]
+    private ?\DateTimeImmutable $dateRealisation = null;
+
+    #[ORM\ManyToOne]
+    #[ORM\JoinColumn(nullable: true)]
+    private ?Concierge $realisePar = null;
 
     public function getId(): ?int
     {
@@ -36,10 +76,10 @@ class LocationService
         return $this->location;
     }
 
-    public function setLocation(?Location $location): static
-    {
+    public function setLocation(
+        ?Location $location
+    ): static {
         $this->location = $location;
-
         return $this;
     }
 
@@ -48,14 +88,14 @@ class LocationService
         return $this->service;
     }
 
-    public function setService(?Service $service): static
-    {
+    public function setService(
+        ?Service $service
+    ): static {
         $this->service = $service;
-
         return $this;
     }
 
-    public function getQuantite(): ?int
+    public function getQuantite(): int
     {
         return $this->quantite;
     }
@@ -63,7 +103,102 @@ class LocationService
     public function setQuantite(int $quantite): static
     {
         $this->quantite = $quantite;
+        return $this;
+    }
 
+    public function getNomServiceApplique(): ?string
+    {
+        return $this->nomServiceApplique;
+    }
+
+    public function setNomServiceApplique(
+        string $nom
+    ): static {
+        $this->nomServiceApplique = $nom;
+        return $this;
+    }
+
+    public function getTypeTarificationApplique(): TypeTarification
+    {
+        return $this->typeTarificationApplique;
+    }
+
+    public function setTypeTarificationApplique(
+        TypeTarification $type
+    ): static {
+        $this->typeTarificationApplique = $type;
+        return $this;
+    }
+
+    public function getTarifUnitaireApplique(): ?int
+    {
+        return $this->tarifUnitaireApplique;
+    }
+
+    public function setTarifUnitaireApplique(
+        ?int $tarif
+    ): static {
+        $this->tarifUnitaireApplique = $tarif;
+        return $this;
+    }
+
+    public function getMontantTotal(): ?int
+    {
+        return $this->montantTotal;
+    }
+
+    public function setMontantTotal(
+        ?int $montant
+    ): static {
+        $this->montantTotal = $montant;
+        return $this;
+    }
+
+    public function getDureeReelle(): ?int
+    {
+        return $this->dureeReelle;
+    }
+
+    public function setDureeReelle(
+        ?int $duree
+    ): static {
+        $this->dureeReelle = $duree;
+        return $this;
+    }
+
+    public function getStatut(): StatutPrestation
+    {
+        return $this->statut;
+    }
+
+    public function setStatut(
+        StatutPrestation $statut
+    ): static {
+        $this->statut = $statut;
+        return $this;
+    }
+
+    public function getDateRealisation(): ?\DateTimeImmutable
+    {
+        return $this->dateRealisation;
+    }
+
+    public function setDateRealisation(
+        ?\DateTimeImmutable $date
+    ): static {
+        $this->dateRealisation = $date;
+        return $this;
+    }
+
+    public function getRealisePar(): ?Concierge
+    {
+        return $this->realisePar;
+    }
+
+    public function setRealisePar(
+        ?Concierge $concierge
+    ): static {
+        $this->realisePar = $concierge;
         return $this;
     }
 }
