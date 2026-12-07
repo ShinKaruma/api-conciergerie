@@ -5,9 +5,13 @@ namespace App\Entity;
 use ApiPlatform\Metadata\ApiResource;
 use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
+use ApiPlatform\Metadata\Post;
+use ApiPlatform\Metadata\Patch;
 use App\Enum\StatutPrestation;
 use App\Enum\TypeTarification;
 use App\Repository\LocationServiceRepository;
+use App\Dto\CreateLocationServiceInput;
+use App\State\CreateLocationServiceProcessor;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 
@@ -15,7 +19,15 @@ use Doctrine\ORM\Mapping as ORM;
 #[ApiResource(
     operations: [
         new Get(),
-        new GetCollection()
+        new GetCollection(),
+        new Post(
+            security: "is_granted('ROLE_USER') and user.getTypeUser() in ['CONCIERGE', 'PROPRIETAIRE']",
+            input: CreateLocationServiceInput::class,
+            processor: CreateLocationServiceProcessor::class,
+            denormalizationContext: [
+                'allow_extra_attributes' => false
+            ]
+        )
     ]
 )]
 class LocationService
