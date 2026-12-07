@@ -39,12 +39,10 @@ class Conciergerie
     private ?string $nom = null;
 
     #[ORM\Column(length: 5)]
-    #[Groups(['conciergerie:detail'])]
     private ?string $codeSynchro = null;
 
     #[ORM\OneToMany(mappedBy: 'conciergerie', targetEntity: User::class)]
     #[MaxDepth(1)]
-    #[Groups(['conciergerie:detail'])]
     private Collection $users;
 
     public function __construct()

@@ -10,12 +10,17 @@ use App\Entity\Location;
 use App\Entity\LocationService;
 use App\Entity\Proprietaire;
 use App\Entity\User;
+use App\Entity\Concierge;
+use App\Entity\Conciergerie;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\QueryBuilder;
 
 final class DataAccessService
 {
     private const OWNER_PATHS = [
+        Concierge::class => ['user'],
+        Conciergerie::class => [],
+        User::class => [],
         Proprietaire::class => [
             'user',
         ],
@@ -76,6 +81,27 @@ final class DataAccessService
         }
 
         $alias = $qb->getRootAliases()[0];
+        
+        if ($resourceClass === Conciergerie::class) {
+        $param = $generator->generateParameterName('structure');
+
+        $qb->andWhere("$alias.id = :$param")
+            ->setParameter(
+                $param,
+                $user->getConciergerie()->getId()
+            );
+
+        return;
+        }
+
+        if ($resourceClass === User::class) {
+            $param = $generator->generateParameterName('self');
+
+            $qb->andWhere("$alias.id = :$param")
+                ->setParameter($param, $user->getId());
+
+            return;
+        }
 
         // Locataire ne possède pas de relation inverse
         // vers Location dans le mapping actuel.
@@ -117,7 +143,10 @@ final class DataAccessService
         );
 
         // Un propriétaire ne consulte que ses données.
-        if ($user->getTypeUser() === 'PROPRIETAIRE') {
+        if (
+            $user->getTypeUser() === 'PROPRIETAIRE'
+            && $resourceClass !== Concierge::class
+        ) {
             $userParam = $generator
                 ->generateParameterName('currentUser');
 

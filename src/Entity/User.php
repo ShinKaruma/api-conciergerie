@@ -11,15 +11,24 @@ use Symfony\Component\Serializer\Annotation\MaxDepth;
 use Symfony\Component\Serializer\Annotation\Ignore;
 use Symfony\Component\Serializer\Annotation\Groups;
 use ApiPlatform\Metadata\ApiProperty;
+use ApiPlatform\Metadata\Get;
+use ApiPlatform\Metadata\GetCollection;
 
 
 #[ORM\Entity(repositoryClass: UserRepository::class)]
 #[ORM\Table(name: '`user`')]
 #[ApiResource(
-    normalizationContext: ['groups' => [
-        'user:me'
-        ]],
-    denormalizationContext: ['groups' => ['user:write']]
+    operations: [
+        new Get(),
+        new GetCollection()
+    ],
+    normalizationContext: [
+        'groups' => ['user:me'],
+        'enable_max_depth' => true
+    ],
+    denormalizationContext: [
+        'groups' => ['user:write']
+    ]
 )]
 #[ORM\UniqueConstraint(name: 'UNIQ_IDENTIFIER_EMAIL', fields: ['email'])]
 class User implements UserInterface, PasswordAuthenticatedUserInterface

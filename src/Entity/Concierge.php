@@ -16,7 +16,8 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity(repositoryClass: ConciergeRepository::class)]
 #[ApiResource(
     operations: [
-        new Get(normalizationContext: ['groups' => ['concierge:detail', 'user:me']]),
+        new Get(normalizationContext: ['groups' => ['concierge:detail', 'concierge:list'],
+        'enable_max_depth' => true]),
         new GetCollection(
             normalizationContext: ['groups' => ['concierge:list']],
             parameters: [
