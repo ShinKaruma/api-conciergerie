@@ -9,12 +9,23 @@ use App\Enum\TypeTarification;
 use App\Repository\ServiceRepository;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
+use ApiPlatform\Metadata\Post;
+use App\Dto\CreateServiceInput;
+use App\State\CreateServiceProcessor;
 
 #[ORM\Entity(repositoryClass: ServiceRepository::class)]
 #[ApiResource(
     operations: [
         new Get(),
-        new GetCollection()
+        new GetCollection(),
+        new Post(
+            security: "is_granted('ROLE_USER') and user.getTypeUser() == 'CONCIERGE'",
+            input: CreateServiceInput::class,
+            processor: CreateServiceProcessor::class,
+            denormalizationContext: [
+                'allow_extra_attributes' => false
+            ]
+        )
     ]
 )]
 class Service
