@@ -19,7 +19,10 @@ use ApiPlatform\Metadata\Post;
 #[ORM\Entity(repositoryClass: AppartementRepository::class)]
 #[ApiResource(
     operations: [
-        new Get(normalizationContext: ['groups' => ['appartement:detail', 'user:me']]),
+        new Get(normalizationContext: [
+                'groups' => ['appartement:detail'],
+                'enable_max_depth' => true
+            ]),
         new GetCollection(
             normalizationContext: ['groups' => ['appartement:list']],
             parameters: [
