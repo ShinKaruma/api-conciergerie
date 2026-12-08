@@ -70,6 +70,13 @@ try {
     };
     $ownerA = $makeOwner('TESTA');
     $ownerB = $makeOwner('TESTB');
+    $peer = (new User())->setConciergerie($ownerA->getUser()->getConciergerie())
+        ->setEmail('testpeer@example.test')
+        ->setPassword(password_hash('fixture-password', PASSWORD_BCRYPT, ['cost' => 4]))
+        ->setRoles(['ROLE_USER'])->setType('PROPRIETAIRE')
+        ->setNom('Owner')->setPrenom('Peer')->setTelephone('0000000000');
+    $peerOwner = (new Proprietaire())->setUser($peer)->setCouleur('#000000');
+    $em->persist($peerOwner);
     $staff = (new User())->setConciergerie($ownerA->getUser()->getConciergerie())
         ->setEmail('teststaff@example.test')
         ->setPassword(password_hash('fixture-password', PASSWORD_BCRYPT, ['cost' => 4]))
@@ -148,6 +155,29 @@ try {
     $tokenA = $login('testa@example.test');
     $tokenB = $login('testb@example.test');
     $staffToken = $login('teststaff@example.test');
+    $ownIri = '/api/proprietaires/'.$ownerA->getId();
+    $peerIri = '/api/proprietaires/'.$peerOwner->getId();
+    $apartmentCreate = [
+        'nom' => 'Création fictive', 'lieu' => 'Rue de test', 'numero' => '7',
+        'codeCle' => '', 'codePorte' => '', 'nbKitDispo' => 2,
+    ];
+    $request('POST', '/api/appartements', null, [401], $apartmentCreate + ['proprietaire' => $ownIri]);
+    $request('POST', '/api/appartements', $tokenA, [400, 403, 404], $apartmentCreate + ['proprietaire' => $peerIri]);
+    $request('POST', '/api/appartements', $staffToken, [400, 403, 404], $apartmentCreate + ['proprietaire' => $foreignOwner]);
+    $request('POST', '/api/appartements', $tokenA, [400, 422], $apartmentCreate + ['proprietaire' => $ownIri, 'id' => 999]);
+    $request('POST', '/api/appartements', $tokenA, [400, 422], $apartmentCreate + ['proprietaire' => ['id' => $ownerA->getId()]]);
+    $request('POST', '/api/appartements', $tokenA, [422], $apartmentCreate);
+    $request('POST', '/api/appartements', $tokenA, [422], ['proprietaire' => $ownIri]);
+    $createdApartment = $request('POST', '/api/appartements', $tokenA, [201], $apartmentCreate + ['proprietaire' => $ownIri]);
+    $expect($createdApartment['nbKitDispo'] === 2, 'The owner can create an apartment with available kits.');
+    $request('DELETE', '/api/appartements/'.$createdApartment['id'], $tokenA, [204]);
+    $peerApartment = $request('POST', '/api/appartements', $staffToken, [201], $apartmentCreate + ['proprietaire' => $peerIri]);
+    $request('POST', '/api/locations', $tokenA, [403, 404], [
+        'appartementId' => $peerApartment['id'],
+        'dateDebut' => '2030-01-08T10:00:00Z',
+        'dateFin' => '2030-01-09T10:00:00Z',
+    ]);
+    $request('DELETE', '/api/appartements/'.$peerApartment['id'], $staffToken, [204]);
     $detail = $request('GET', $locationPath, $tokenA, [200]);
     $expect(($detail['services'][0]['nomServiceApplique'] ?? null) === 'Cleaning'
         && ($detail['services'][0]['quantite'] ?? null) === 2, 'Rental detail must include service fields.');

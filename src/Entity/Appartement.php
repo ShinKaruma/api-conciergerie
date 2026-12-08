@@ -40,7 +40,13 @@ use Symfony\Component\Validator\Constraints as Assert;
                 ),
             ]
         ),
-        new Post(),
+        new Post(
+            security: "is_granted('ROLE_USER') and user.getTypeUser() in ['CONCIERGE', 'PROPRIETAIRE']",
+            securityPostDenormalize: "object.getProprietaire() == null or is_granted('DATA_ACCESS', object.getProprietaire())",
+            normalizationContext: ['groups' => ['appartement:detail'], 'enable_max_depth' => true],
+            denormalizationContext: ['groups' => ['appartement:write'], 'allow_extra_attributes' => false],
+            validationContext: ['groups' => ['appartement:edit', 'appartement:create']],
+        ),
         new Patch(
             inputFormats: ['json' => ['application/merge-patch+json']],
             normalizationContext: ['groups' => ['appartement:detail'], 'enable_max_depth' => true],
@@ -79,24 +85,32 @@ class Appartement
     #[Groups(['appartement:write','appartement:detail', 'appartement:list', 'location:detail', 'location:list', 'planning:read'])]
     #[ORM\Column]
     #[Assert\NotBlank(normalizer: 'trim', groups: ['appartement:edit'])]
+    #[Assert\Length(max: 255, groups: ['appartement:edit'])]
     private ?string $numero = null;
 
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list', 'location:detail'])]
     #[ORM\Column]
-    private ?string $codeCle = null;
+    #[Assert\NotNull(groups: ['appartement:create'])]
+    #[Assert\Length(max: 255, groups: ['appartement:edit'])]
+    private ?string $codeCle = '';
 
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list', 'location:detail'])]
     #[ORM\Column]
-    private ?string $codePorte = null;
+    #[Assert\NotNull(groups: ['appartement:create'])]
+    #[Assert\Length(max: 255, groups: ['appartement:edit'])]
+    private ?string $codePorte = '';
 
     #[ORM\Column]
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list'])]
-    #[Assert\PositiveOrZero(groups: ['appartement:edit'])]
+    #[Assert\NotNull(groups: ['appartement:create'])]
+    #[Assert\Range(min: 0, max: 2147483647, groups: ['appartement:edit'])]
     private ?int $nbKitDispo = 0;
 
     // Relation propre avec propriété lisible
     #[ORM\ManyToOne(inversedBy: 'appartements')]
     #[ORM\JoinColumn(name: 'id_proprietaire', nullable: false)]
+    #[ApiProperty(writableLink: false)]
+    #[Assert\NotNull(groups: ['appartement:create'])]
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list', 'location:detail'])]
     private ?Proprietaire $proprietaire = null;
 
