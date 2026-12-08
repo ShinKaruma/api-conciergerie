@@ -205,6 +205,64 @@ try {
     $request('GET', $servicePath, $tokenA, [404]);
     $request('DELETE', $aptPath, $tokenA, [204]);
     $request('GET', $aptPath, $tokenA, [404]);
+
+    $profilePath = '/api/me/profile';
+    $passwordPath = '/api/me/password';
+    $request('PATCH', $profilePath, null, [401], ['nom' => 'Unauthenticated']);
+    $request('PATCH', $profilePath, $staffToken, [400], ['typeUser' => 'PROPRIETAIRE']);
+    $request('PATCH', $profilePath, $staffToken, [403], ['nom' => 'Forbidden', 'couleur' => '#AABBCC']);
+    $staffProfile = $request('GET', '/api/me', $staffToken, [200]);
+    $expect($staffProfile['nom'] === 'Staff' && ($staffProfile['proprietaire'] ?? null) === null,
+        'The owner-only color check must prevent partial updates for a concierge.');
+    $request('PATCH', $profilePath, $tokenA, [422], ['couleur' => 'not-a-color']);
+    $ownerProfile = $request('PATCH', $profilePath, $tokenA, [200], [
+        'prenom' => 'Updated', 'telephone' => '0102030405', 'couleur' => '#a1b2c3',
+    ]);
+    $expect($ownerProfile['prenom'] === 'Updated' && $ownerProfile['telephone'] === '0102030405'
+        && $ownerProfile['proprietaire']['couleur'] === '#A1B2C3' && !array_key_exists('password', $ownerProfile),
+        'The owner must receive the updated profile without credentials.');
+    $request('PATCH', $profilePath, $tokenA, [422], ['email' => 'owner-updated@example.test']);
+    $request('PATCH', $profilePath, $tokenA, [409], [
+        'email' => 'testb@example.test', 'currentPassword' => 'fixture-password',
+    ]);
+    $tokens = $request('POST', '/api/login_check', null, [200], [
+        'email' => 'testa@example.test', 'password' => 'fixture-password',
+    ]);
+    $updatedProfile = $request('PATCH', $profilePath, $tokenA, [200], [
+        'email' => 'owner-updated@example.test', 'currentPassword' => 'fixture-password',
+    ]);
+    $expect($updatedProfile['email'] === 'owner-updated@example.test', 'Email update was not persisted.');
+    $request('POST', '/api/login_check', null, [401], [
+        'email' => 'testa@example.test', 'password' => 'fixture-password',
+    ]);
+    $request('PATCH', $profilePath, $tokenB, [200], [
+        'email' => 'testa@example.test', 'currentPassword' => 'fixture-password',
+    ]);
+    $refreshed = $request('POST', '/api/token/refresh', null, [200], ['refreshToken' => $tokens['refreshToken']]);
+    foreach ([$tokenA, $refreshed['token']] as $token) {
+        $profile = $request('GET', '/api/me', $token, [200]);
+        $expect($profile['id'] === $ownerProfile['id'] && $profile['email'] === 'owner-updated@example.test',
+            'Existing tokens must stay bound to the same account after the old email is reused.');
+    }
+    $request('POST', $passwordPath, $tokenA, [422], [
+        'currentPassword' => 'wrong-password', 'newPassword' => 'changed-fixture-password',
+    ]);
+    $request('POST', $passwordPath, $tokenA, [422], [
+        'currentPassword' => 'fixture-password', 'newPassword' => 'short',
+    ]);
+    $request('POST', $passwordPath, $tokenA, [204], [
+        'currentPassword' => 'fixture-password', 'newPassword' => 'changed-fixture-password',
+    ]);
+    $request('GET', '/api/me', $tokenA, [401]);
+    $request('POST', '/api/token/refresh', null, [401], ['refreshToken' => $tokens['refreshToken']]);
+    $request('POST', '/api/login_check', null, [401], [
+        'email' => 'owner-updated@example.test', 'password' => 'fixture-password',
+    ]);
+    $newTokens = $request('POST', '/api/login_check', null, [200], [
+        'email' => 'owner-updated@example.test', 'password' => 'changed-fixture-password',
+    ]);
+    $request('GET', '/api/me', $newTokens['token'], [200]);
+    $request('GET', '/api/me', $tokenB, [200]);
     echo "$checks checks passed on disposable SQLite data.\n";
 } finally {
     foreach (glob($directory.'/*') ?: [] as $file) {

@@ -1,0 +1,152 @@
+<?php
+
+namespace App\Controller;
+
+use App\Entity\RefreshToken;
+use App\Entity\User;
+use App\Repository\UserRepository;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
+use Symfony\Component\Routing\Attribute\Route;
+
+final class AccountController extends AbstractController
+{
+    #[Route('/api/me/profile', name: 'api_account_profile', methods: ['PATCH'])]
+    public function updateProfile(
+        Request $request,
+        UserRepository $users,
+        UserPasswordHasherInterface $passwords,
+        EntityManagerInterface $em,
+    ): JsonResponse {
+        $user = $this->getUser();
+        if (!$user instanceof User) {
+            return $this->error('authentication_required', 401);
+        }
+
+        $data = $this->readFields($request, ['nom', 'prenom', 'telephone', 'email', 'couleur', 'currentPassword']);
+        if ($data === null) {
+            return $this->error('invalid_profile', 400);
+        }
+
+        $profile = [];
+        foreach (['nom' => 255, 'prenom' => 255, 'telephone' => 255, 'email' => 180] as $field => $limit) {
+            if (!array_key_exists($field, $data)) {
+                continue;
+            }
+            $value = trim($data[$field]);
+            if ($value === '' || mb_strlen($value) > $limit) {
+                return $this->error('invalid_profile', 422);
+            }
+            $profile[$field] = $value;
+        }
+
+        $email = $profile['email'] ?? $user->getEmail();
+        if (isset($profile['email']) && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return $this->error('invalid_email', 422);
+        }
+        if ($email !== $user->getEmail()) {
+            if (!$passwords->isPasswordValid($user, $data['currentPassword'] ?? '')) {
+                return $this->error('incorrect_password', 422);
+            }
+            if ($users->findOneBy(['email' => $email]) !== null) {
+                return $this->error('email_in_use', 409);
+            }
+        }
+
+        if (isset($data['couleur'])) {
+            $owner = $user->getProprietaire();
+            if ($user->getTypeUser() !== 'PROPRIETAIRE' || $owner === null) {
+                return $this->error('owner_color_only', 403);
+            }
+            if (!preg_match('/^#[0-9A-Fa-f]{6}$/D', $data['couleur'])) {
+                return $this->error('invalid_color', 422);
+            }
+            $owner->setCouleur(strtoupper($data['couleur']));
+        }
+
+        $user->setNom($profile['nom'] ?? $user->getNom())
+            ->setPrenom($profile['prenom'] ?? $user->getPrenom())
+            ->setTelephone($profile['telephone'] ?? $user->getTelephone())
+            ->setEmail($email);
+
+        try {
+            $em->flush();
+        } catch (UniqueConstraintViolationException) {
+            return $this->error('email_in_use', 409);
+        }
+
+        return $this->json($user, context: ['groups' => ['user:me']]);
+    }
+
+    #[Route('/api/me/password', name: 'api_account_password', methods: ['POST'])]
+    public function changePassword(
+        Request $request,
+        UserPasswordHasherInterface $passwords,
+        EntityManagerInterface $em,
+    ): Response {
+        $user = $this->getUser();
+        if (!$user instanceof User) {
+            return $this->error('authentication_required', 401);
+        }
+
+        $data = $this->readFields($request, ['currentPassword', 'newPassword']);
+        if ($data === null || !isset($data['currentPassword'], $data['newPassword'])) {
+            return $this->error('invalid_password_request', 400);
+        }
+        $current = $data['currentPassword'];
+        $next = $data['newPassword'];
+        if (!$passwords->isPasswordValid($user, $current)) {
+            return $this->error('incorrect_password', 422);
+        }
+        if (mb_strlen($next) < 8 || strlen($next) > 72 || str_contains($next, "\0") || $next === $current) {
+            return $this->error('invalid_new_password', 422);
+        }
+
+        $updated = $em->wrapInTransaction(function (EntityManagerInterface $em) use ($user, $passwords, $next): bool {
+            $updated = $em->createQuery('UPDATE '.User::class.' u SET u.password = :next WHERE u.id = :id AND u.password = :previous')
+                ->setParameters([
+                    'next' => $passwords->hashPassword($user, $next),
+                    'id' => $user->getId(),
+                    'previous' => $user->getPassword(),
+                ])->execute();
+            if ($updated !== 1) {
+                return false;
+            }
+
+            $em->createQuery('DELETE FROM '.RefreshToken::class.' t WHERE t.username LIKE :identifier')
+                ->setParameter('identifier', $user->getId().':%')
+                ->execute();
+
+            return true;
+        });
+
+        return $updated ? new Response(status: 204) : $this->error('incorrect_password', 422);
+    }
+
+    private function readFields(Request $request, array $allowed): ?array
+    {
+        $value = json_decode($request->getContent());
+        if (!$value instanceof \stdClass) {
+            return null;
+        }
+
+        $fields = get_object_vars($value);
+        foreach ($fields as $name => $field) {
+            if (!in_array($name, $allowed, true) || !is_string($field)) {
+                return null;
+            }
+        }
+
+        return $fields;
+    }
+
+    private function error(string $code, int $status): JsonResponse
+    {
+        return $this->json(['error' => $code], $status);
+    }
+}

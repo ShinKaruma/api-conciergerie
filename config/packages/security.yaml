@@ -9,12 +9,19 @@ security:
             entity:
                 class: App\Entity\User
                 property: email
+        account_id_provider:
+            entity:
+                class: App\Entity\User
+                property: id
+        account_refresh_provider:
+            id: App\Security\AccountRefreshUserProvider
         # used to reload user from session & other features (e.g. switch_user)
         # used to reload user from session & other features (e.g. switch_user)
     firewalls:     
         login:
             pattern: ^/api/login
             stateless: true
+            provider: app_user_provider
             json_login:
                 check_path: /api/login_check
                 username_path: email
@@ -26,12 +33,13 @@ security:
             pattern: ^/api
             stateless: true
             entry_point: jwt
-            provider: app_user_provider
+            provider: account_id_provider
             
 
             jwt: ~
             refresh_jwt:
                 check_path: /api/token/refresh
+                provider: account_refresh_provider
                 
 
        
