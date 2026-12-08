@@ -3,6 +3,7 @@
 namespace App\Repository;
 
 use App\Entity\LocationService;
+use App\Enum\StatutPrestation;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
@@ -14,6 +15,31 @@ class LocationServiceRepository extends ServiceEntityRepository
     public function __construct(ManagerRegistry $registry)
     {
         parent::__construct($registry, LocationService::class);
+    }
+
+    /** @param list<int> $locationIds @return array<int, int> */
+    public function countPlannedForLocations(array $locationIds): array
+    {
+        if ($locationIds === []) {
+            return [];
+        }
+
+        $rows = $this->createQueryBuilder('prestation')
+            ->select('IDENTITY(prestation.location) AS locationId', 'COUNT(prestation.id) AS serviceCount')
+            ->andWhere('prestation.location IN (:locationIds)')
+            ->andWhere('prestation.statut = :statut')
+            ->setParameter('locationIds', $locationIds)
+            ->setParameter('statut', StatutPrestation::PREVUE->value)
+            ->groupBy('prestation.location')
+            ->getQuery()
+            ->getArrayResult();
+
+        $counts = [];
+        foreach ($rows as $row) {
+            $counts[(int) $row['locationId']] = (int) $row['serviceCount'];
+        }
+
+        return $counts;
     }
 
 //    /**

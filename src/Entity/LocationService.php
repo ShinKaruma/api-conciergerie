@@ -14,6 +14,7 @@ use App\Dto\CreateLocationServiceInput;
 use App\State\CreateLocationServiceProcessor;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
+use Symfony\Component\Serializer\Annotation\Groups;
 
 #[ORM\Entity(repositoryClass: LocationServiceRepository::class)]
 #[ApiResource(
@@ -35,6 +36,7 @@ class LocationService
     #[ORM\Id]
     #[ORM\GeneratedValue]
     #[ORM\Column]
+    #[Groups(['location:detail'])]
     private ?int $id = null;
 
     #[ORM\ManyToOne(inversedBy: 'services')]
@@ -46,9 +48,11 @@ class LocationService
     private ?Service $service = null;
 
     #[ORM\Column]
+    #[Groups(['location:detail'])]
     private int $quantite = 1;
 
     #[ORM\Column(length: 255)]
+    #[Groups(['location:detail'])]
     private ?string $nomServiceApplique = null;
 
     #[ORM\Column(enumType: TypeTarification::class)]
@@ -65,6 +69,7 @@ class LocationService
     private ?int $dureeReelle = null;
 
     #[ORM\Column(enumType: StatutPrestation::class)]
+    #[Groups(['location:detail'])]
     private StatutPrestation $statut
         = StatutPrestation::PREVUE;
 

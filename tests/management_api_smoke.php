@@ -1,0 +1,214 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Entity\Appartement;
+use App\Entity\Concierge;
+use App\Entity\Conciergerie;
+use App\Entity\Location;
+use App\Entity\LocationService;
+use App\Entity\Proprietaire;
+use App\Entity\Service;
+use App\Entity\User;
+use App\Enum\StatutPrestation;
+use App\Kernel;
+use Doctrine\ORM\Tools\SchemaTool;
+use Symfony\Component\HttpFoundation\Request;
+
+require dirname(__DIR__).'/vendor/autoload.php';
+
+if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
+    throw new RuntimeException('Run with PDO SQLite enabled.');
+}
+
+$directory = sys_get_temp_dir().'/conciergerie-management-'.bin2hex(random_bytes(6));
+mkdir($directory, 0700);
+$directory = str_replace('\\', '/', $directory);
+
+try {
+    $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+    if ($key === false || !openssl_pkey_export($key, $privateKey)) {
+        throw new RuntimeException('Could not generate test JWT keys.');
+    }
+    file_put_contents($directory.'/private.pem', $privateKey);
+    file_put_contents($directory.'/public.pem', openssl_pkey_get_details($key)['key']);
+    $settings = [
+        'APP_ENV' => 'test',
+        'APP_SECRET' => bin2hex(random_bytes(16)),
+        'DATABASE_URL' => 'sqlite:///'.ltrim($directory, '/').'/management.sqlite',
+        'DEFAULT_URI' => 'http://localhost',
+        'CORS_ALLOW_ORIGIN' => '^http://localhost$',
+        'JWT_SECRET_KEY' => $directory.'/private.pem',
+        'JWT_PUBLIC_KEY' => $directory.'/public.pem',
+        'JWT_PASSPHRASE' => '',
+    ];
+    if (str_starts_with($directory, '/')) {
+        $settings['DATABASE_URL'] = 'sqlite:////'.ltrim($directory, '/').'/management.sqlite';
+    }
+    foreach ($settings as $name => $value) {
+        $_SERVER[$name] = $_ENV[$name] = $value;
+    }
+
+    $kernel = new Kernel('test', true);
+    $kernel->boot();
+    $em = $kernel->getContainer()->get('doctrine')->getManager();
+    (new SchemaTool($em))->createSchema($em->getMetadataFactory()->getAllMetadata());
+
+    $makeOwner = static function (string $code) use ($em): Proprietaire {
+        $agency = (new Conciergerie())->setNom('Test '.$code)->setCodeSynchro($code);
+        $user = (new User())->setConciergerie($agency)
+            ->setEmail(strtolower($code).'@example.test')
+            ->setPassword(password_hash('fixture-password', PASSWORD_BCRYPT, ['cost' => 4]))
+            ->setRoles(['ROLE_USER'])->setType('PROPRIETAIRE')
+            ->setNom('Owner')->setPrenom($code)->setTelephone('0000000000');
+        $owner = (new Proprietaire())->setUser($user)->setCouleur('#000000');
+        foreach ([$agency, $user, $owner] as $entity) {
+            $em->persist($entity);
+        }
+
+        return $owner;
+    };
+    $ownerA = $makeOwner('TESTA');
+    $ownerB = $makeOwner('TESTB');
+    $staff = (new User())->setConciergerie($ownerA->getUser()->getConciergerie())
+        ->setEmail('teststaff@example.test')
+        ->setPassword(password_hash('fixture-password', PASSWORD_BCRYPT, ['cost' => 4]))
+        ->setRoles(['ROLE_USER'])->setType('CONCIERGE')
+        ->setNom('Staff')->setPrenom('Test')->setTelephone('0000000000');
+    $em->persist((new Concierge())->setUser($staff));
+    $apartment = (new Appartement())->setNom('Test apartment')->setLieu('Test street')
+        ->setNumero('5')->setCodeCle('')->setCodePorte('')->setNbKitDispo(3)->setProprietaire($ownerA);
+    $location = (new Location())->setAppartement($apartment)
+        ->setDateDebut(new DateTime('2030-01-05T10:00:00Z'))->setDateFin(new DateTime('2030-01-07T10:00:00Z'));
+    $service = (new Service())->setNom('Cleaning')
+        ->setConciergerie($ownerA->getUser()->getConciergerie())->setTarif(4500);
+    $pausedService = (new Service())->setNom('Inactive service')
+        ->setConciergerie($ownerA->getUser()->getConciergerie())->setActif(false);
+    $foreignService = (new Service())->setNom('Other agency service')
+        ->setConciergerie($ownerB->getUser()->getConciergerie());
+    $line = (new LocationService())->setLocation($location)->setService($service)
+        ->setNomServiceApplique('Cleaning')->setQuantite(2);
+    $completed = (new LocationService())->setLocation($location)->setService($service)
+        ->setNomServiceApplique('Completed cleaning')->setStatut(StatutPrestation::REALISEE);
+    $cancelled = (new LocationService())->setLocation($location)->setService($service)
+        ->setNomServiceApplique('Cancelled cleaning')->setStatut(StatutPrestation::ANNULEE);
+    foreach ([$apartment, $location, $service, $pausedService, $foreignService, $line, $completed, $cancelled] as $entity) {
+        $em->persist($entity);
+    }
+    $em->flush();
+    $aptPath = '/api/appartements/'.$apartment->getId();
+    $locationPath = '/api/locations/'.$location->getId();
+    $servicePath = '/api/location_services/'.$line->getId();
+    $locationId = $location->getId();
+    $catalogId = $service->getId();
+    $pausedId = $pausedService->getId();
+    $foreignId = $foreignService->getId();
+    $foreignOwner = '/api/proprietaires/'.$ownerB->getId();
+    $kernel->shutdown();
+
+    $checks = 0;
+    $request = static function (string $method, string $path, ?string $token, array $expected, ?array $payload = null) use (&$checks): array {
+        $kernel = new Kernel('test', true);
+        $kernel->boot();
+        $kernel->getContainer()->get('doctrine')->getConnection()->executeStatement('PRAGMA foreign_keys = ON');
+        $server = ['HTTP_ACCEPT' => 'application/json'];
+        if ($token !== null) {
+            $server['HTTP_AUTHORIZATION'] = 'Bearer '.$token;
+        }
+        if ($payload !== null) {
+            $server['CONTENT_TYPE'] = $method === 'PATCH' ? 'application/merge-patch+json' : 'application/json';
+        }
+        try {
+            $request = Request::create($path, $method, server: $server,
+                content: $payload === null ? null : json_encode($payload, JSON_THROW_ON_ERROR));
+            $response = $kernel->handle($request);
+            $data = json_decode((string) $response->getContent(), true) ?? [];
+            $status = $response->getStatusCode();
+            if (!in_array($status, $expected, true)) {
+                throw new RuntimeException("$method $path returned $status. ".($data['detail'] ?? $data['message'] ?? ''));
+            }
+            ++$checks;
+            echo "$method $path → $status\n";
+
+            return $data;
+        } finally {
+            $kernel->shutdown();
+        }
+    };
+    $expect = static function (bool $passed, string $message) use (&$checks): void {
+        if (!$passed) {
+            throw new RuntimeException($message);
+        }
+        ++$checks;
+    };
+
+    $login = static fn (string $email): string => $request('POST', '/api/login_check', null, [200], [
+        'email' => $email, 'password' => 'fixture-password',
+    ])['token'];
+    $tokenA = $login('testa@example.test');
+    $tokenB = $login('testb@example.test');
+    $staffToken = $login('teststaff@example.test');
+    $detail = $request('GET', $locationPath, $tokenA, [200]);
+    $expect(($detail['services'][0]['nomServiceApplique'] ?? null) === 'Cleaning'
+        && ($detail['services'][0]['quantite'] ?? null) === 2, 'Rental detail must include service fields.');
+    $planning = $request('GET', '/api/planning', $tokenA, [200]);
+    $events = array_merge(...array_column($planning, 'events'));
+    $expect(array_column($events, 'type') === ['ARRIVEE', 'DEPART'],
+        'The planning must expose both reminder events.');
+    $expect(array_column($events, 'nombreServicesPrevus') === [1, 1],
+        'Only planned services count, regardless of quantity.');
+    $expect((new DateTimeImmutable($events[0]['date']))->getTimestamp()
+        === (new DateTimeImmutable('2030-01-05T10:00:00Z'))->getTimestamp()
+        && ($events[0]['location']['appartement']['lieu'] ?? null) === 'Test street',
+        'The arrival event must include its precise date and apartment address.');
+    $catalog = array_column($request('GET', '/api/services?page=1', $tokenA, [200]), 'actif', 'id');
+    $expect(($catalog[$catalogId] ?? null) === true && ($catalog[$pausedId] ?? null) === false
+        && !array_key_exists($foreignId, $catalog), 'Catalog must identify active services and scope them to the agency.');
+    $expect($request('GET', '/api/services?page=2', $tokenA, [200]) === [], 'Next page must be empty after the last result.');
+    $association = ['locationId' => $locationId, 'quantite' => 3];
+    $request('POST', '/api/location_services', $tokenA, [422], $association + ['serviceId' => $pausedId]);
+    $request('POST', '/api/location_services', $tokenA, [404], $association + ['serviceId' => $foreignId]);
+    $created = $request('POST', '/api/location_services', $tokenA, [201], $association + ['serviceId' => $catalogId]);
+    $expect(($created['nomServiceApplique'] ?? null) === 'Cleaning' && ($created['quantite'] ?? null) === 3,
+        'The created service must include the information needed for immediate display.');
+    $detail = $request('GET', $locationPath, $tokenA, [200]);
+    $expect(in_array($created['id'], array_column($detail['services'], 'id'), true),
+        'The new service must be part of the rental detail after reloading.');
+    $catalogInput = ['nom' => 'Welcome pack', 'typeTarification' => 'GRATUIT'];
+    $request('POST', '/api/services', $tokenA, [403], $catalogInput);
+    $newService = $request('POST', '/api/services', $staffToken, [201], $catalogInput);
+    $newServicePath = '/api/services/'.$newService['id'];
+    $expect(($newService['actif'] ?? null) === true && ($newService['tarif'] ?? null) === 0,
+        'New catalog services must be active with a normalized rate.');
+    $revised = $request('PATCH', $newServicePath, $staffToken, [200], [
+        'nom' => 'Updated welcome pack', 'typeTarification' => 'UNITE', 'tarif' => 1250, 'dureeEstimee' => 30,
+    ]);
+    $expect($revised['nom'] === 'Updated welcome pack' && $revised['tarif'] === 1250
+        && $revised['dureeEstimee'] === 30, 'Updated catalog details must match the submitted fields.');
+    $archived = $request('PATCH', '/api/services/'.$catalogId, $staffToken, [200], ['actif' => false]);
+    $expect($archived['actif'] === false, 'Removing a service must deactivate its catalog entry.');
+    $afterArchive = $request('GET', $locationPath, $tokenA, [200]);
+    $expect(in_array($created['id'], array_column($afterArchive['services'], 'id'), true),
+        'Deactivating a service must preserve rental assignments.');
+    $request('PATCH', $aptPath, $tokenB, [403, 404], ['nom' => 'Forbidden']);
+    $request('PATCH', $aptPath, $tokenA, [400, 403, 422], ['proprietaire' => $foreignOwner]);
+    $updated = $request('PATCH', $aptPath, $tokenA, [200], ['nom' => 'Renamed apartment']);
+    $expect($updated['nom'] === 'Renamed apartment' && $updated['nbKitDispo'] === 3, 'Apartment patch must preserve unchanged fields.');
+    $request('DELETE', $aptPath, $tokenA, [409]);
+    $request('PATCH', $locationPath, $tokenA, [422], ['dateFin' => '2030-01-04T10:00:00Z']);
+    $updated = $request('PATCH', $locationPath, $tokenA, [200], ['dateFin' => '2030-01-08T11:00:00+01:00']);
+    $expect((new DateTimeImmutable($updated['dateFin']))->getTimestamp()
+        === (new DateTimeImmutable('2030-01-08T10:00:00Z'))->getTimestamp(),
+        'Rental patch must store the requested end date. Received '.$updated['dateFin']);
+    $request('DELETE', $locationPath, $tokenB, [403, 404]);
+    $request('DELETE', $locationPath, $tokenA, [204]);
+    $request('GET', $servicePath, $tokenA, [404]);
+    $request('DELETE', $aptPath, $tokenA, [204]);
+    $request('GET', $aptPath, $tokenA, [404]);
+    echo "$checks checks passed on disposable SQLite data.\n";
+} finally {
+    foreach (glob($directory.'/*') ?: [] as $file) {
+        unlink($file);
+    }
+    rmdir($directory);
+}

@@ -15,6 +15,10 @@ use ApiPlatform\Metadata\ApiProperty;
 use ApiPlatform\Metadata\Get;
 use ApiPlatform\Doctrine\Orm\Filter\ExactFilter;
 use ApiPlatform\Metadata\Post;
+use ApiPlatform\Metadata\Delete;
+use ApiPlatform\Metadata\Patch;
+use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
+use Symfony\Component\Validator\Constraints as Assert;
 
 #[ORM\Entity(repositoryClass: AppartementRepository::class)]
 #[ApiResource(
@@ -36,7 +40,19 @@ use ApiPlatform\Metadata\Post;
                 ),
             ]
         ),
-        new Post()
+        new Post(),
+        new Patch(
+            inputFormats: ['json' => ['application/merge-patch+json']],
+            normalizationContext: ['groups' => ['appartement:detail'], 'enable_max_depth' => true],
+            denormalizationContext: ['groups' => ['appartement:write'], 'allow_extra_attributes' => false],
+            validationContext: ['groups' => ['appartement:edit']],
+            security: "is_granted('DATA_ACCESS', object)",
+            securityPostDenormalize: "is_granted('DATA_ACCESS', object.getProprietaire())",
+        ),
+        new Delete(
+            security: "is_granted('DATA_ACCESS', object)",
+            exceptionToStatus: [ForeignKeyConstraintViolationException::class => 409],
+        ),
     ],
     denormalizationContext: ['groups' => ['appartement:write']],
 )]
@@ -50,14 +66,19 @@ class Appartement
 
     #[ORM\Column(length: 255)]
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list', 'location:detail', 'location:list', 'planning:read'])]
+    #[Assert\NotBlank(normalizer: 'trim', groups: ['appartement:edit'])]
+    #[Assert\Length(max: 255, groups: ['appartement:edit'])]
     private ?string $nom = null;
 
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list', 'location:detail', 'location:list', 'planning:read'])]
     #[ORM\Column(length: 255)]
+    #[Assert\NotBlank(normalizer: 'trim', groups: ['appartement:edit'])]
+    #[Assert\Length(max: 255, groups: ['appartement:edit'])]
     private ?string $lieu = null;
 
     #[Groups(['appartement:write','appartement:detail', 'appartement:list', 'location:detail', 'location:list', 'planning:read'])]
     #[ORM\Column]
+    #[Assert\NotBlank(normalizer: 'trim', groups: ['appartement:edit'])]
     private ?string $numero = null;
 
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list', 'location:detail'])]
@@ -70,6 +91,7 @@ class Appartement
 
     #[ORM\Column]
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list'])]
+    #[Assert\PositiveOrZero(groups: ['appartement:edit'])]
     private ?int $nbKitDispo = 0;
 
     // Relation propre avec propriété lisible

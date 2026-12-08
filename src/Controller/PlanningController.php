@@ -4,8 +4,9 @@ namespace App\Controller;
 
 use App\Dto\PlanningDayDto;
 use App\Dto\PlanningEventDto;
+use App\Entity\Location;
 use App\Repository\LocationRepository;
-use App\Repository\User;
+use App\Repository\LocationServiceRepository;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -15,6 +16,7 @@ class PlanningController extends AbstractController
     public function __construct(
         private Security $security,
         private LocationRepository $locationRepository,
+        private LocationServiceRepository $locationServiceRepository,
     ) {}
 
     public function __invoke(): JsonResponse
@@ -24,10 +26,14 @@ class PlanningController extends AbstractController
 
         $locations = $this->locationRepository
             ->findUpcomingForConciergerie($user);
+        $serviceCounts = $this->locationServiceRepository->countPlannedForLocations(
+            array_map(static fn (Location $location): int => (int) $location->getId(), $locations)
+        );
 
         $days = [];
 
         foreach ($locations as $location) {
+            $plannedServices = $serviceCounts[$location->getId()] ?? 0;
 
             // ARRIVEE
             if ($location->getDateDebut() >= $today) {
@@ -35,7 +41,8 @@ class PlanningController extends AbstractController
                     $days,
                     $location->getDateDebut(),
                     $location,
-                    'ARRIVEE'
+                    'ARRIVEE',
+                    $plannedServices
                 );
             }
 
@@ -45,7 +52,8 @@ class PlanningController extends AbstractController
                     $days,
                     $location->getDateFin(),
                     $location,
-                    'DEPART'
+                    'DEPART',
+                    $plannedServices
                 );
             }
         }
@@ -63,8 +71,9 @@ class PlanningController extends AbstractController
     private function addEvent(
         array &$days,
         \DateTimeInterface $date,
-        $location,
-        string $type
+        Location $location,
+        string $type,
+        int $plannedServices
     ): void {
         $key = $date->format('Y-m-d');
 
@@ -77,6 +86,8 @@ class PlanningController extends AbstractController
         $event = new PlanningEventDto();
         $event->type = $type;
         $event->location = $location;
+        $event->date = $date->format(\DateTimeInterface::ATOM);
+        $event->nombreServicesPrevus = $plannedServices;
 
         $days[$key]->events[] = $event;
     }
