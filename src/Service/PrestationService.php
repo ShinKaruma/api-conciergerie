@@ -71,7 +71,7 @@ final class PrestationService
         $quantite = $prestation->getQuantite();
         $duree = $prestation->getDureeReelle();
 
-        return match ($prestation->getTypeTarificationApplique()) {
+        $montant = match ($prestation->getTypeTarificationApplique()) {
             TypeTarification::GRATUIT => 0,
 
             TypeTarification::UNITE =>
@@ -87,6 +87,12 @@ final class PrestationService
             TypeTarification::PERSONNALISE =>
                 $this->validerMontant($montantPersonnalise),
         };
+
+        if ($montant > 2147483647) {
+            throw new \InvalidArgumentException('Le montant dépasse la limite autorisée.');
+        }
+
+        return $montant;
     }
 
     public function realiser(
@@ -107,6 +113,12 @@ final class PrestationService
             throw new \InvalidArgumentException(
                 'La durée ne peut pas être négative.'
             );
+        }
+
+        $mode = $prestation->getTypeTarificationApplique();
+        if (($dureeReelle !== null && $mode !== TypeTarification::HORAIRE)
+            || ($montantPersonnalise !== null && $mode !== TypeTarification::PERSONNALISE)) {
+            throw new \InvalidArgumentException('Les paramètres ne correspondent pas au mode de tarification.');
         }
 
         $prestation->setDureeReelle($dureeReelle);

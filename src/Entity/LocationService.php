@@ -6,12 +6,13 @@ use ApiPlatform\Metadata\ApiResource;
 use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\Post;
-use ApiPlatform\Metadata\Patch;
 use App\Enum\StatutPrestation;
 use App\Enum\TypeTarification;
 use App\Repository\LocationServiceRepository;
 use App\Dto\CreateLocationServiceInput;
+use App\Dto\LocationServiceActionInput;
 use App\State\CreateLocationServiceProcessor;
+use App\State\LocationServiceActionProcessor;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 use Symfony\Component\Serializer\Annotation\Groups;
@@ -28,7 +29,31 @@ use Symfony\Component\Serializer\Annotation\Groups;
             denormalizationContext: [
                 'allow_extra_attributes' => false
             ]
-        )
+        ),
+        new Post(
+            uriTemplate: '/location_services/{id}/realiser',
+            requirements: ['id' => '\d+'],
+            status: 200,
+            security: "is_granted('ROLE_USER') and user.getTypeUser() == 'CONCIERGE'",
+            normalizationContext: ['groups' => ['location:detail']],
+            denormalizationContext: ['allow_extra_attributes' => false],
+            input: LocationServiceActionInput::class,
+            read: false,
+            name: LocationServiceActionProcessor::REALISER,
+            processor: LocationServiceActionProcessor::class,
+        ),
+        new Post(
+            uriTemplate: '/location_services/{id}/annuler',
+            requirements: ['id' => '\d+'],
+            status: 200,
+            security: "is_granted('ROLE_USER') and user.getTypeUser() == 'CONCIERGE'",
+            normalizationContext: ['groups' => ['location:detail']],
+            denormalizationContext: ['allow_extra_attributes' => false],
+            input: LocationServiceActionInput::class,
+            read: false,
+            name: LocationServiceActionProcessor::ANNULER,
+            processor: LocationServiceActionProcessor::class,
+        ),
     ]
 )]
 class LocationService
@@ -56,16 +81,20 @@ class LocationService
     private ?string $nomServiceApplique = null;
 
     #[ORM\Column(enumType: TypeTarification::class)]
+    #[Groups(['location:detail'])]
     private TypeTarification $typeTarificationApplique
         = TypeTarification::UNITE;
 
     #[ORM\Column(nullable: true)]
+    #[Groups(['location:detail'])]
     private ?int $tarifUnitaireApplique = null;
 
     #[ORM\Column(nullable: true)]
+    #[Groups(['location:detail'])]
     private ?int $montantTotal = null;
 
     #[ORM\Column(nullable: true)]
+    #[Groups(['location:detail'])]
     private ?int $dureeReelle = null;
 
     #[ORM\Column(enumType: StatutPrestation::class)]
@@ -77,6 +106,7 @@ class LocationService
         type: Types::DATETIME_IMMUTABLE,
         nullable: true
     )]
+    #[Groups(['location:detail'])]
     private ?\DateTimeImmutable $dateRealisation = null;
 
     #[ORM\ManyToOne]
@@ -95,7 +125,20 @@ class LocationService
     private ?User $annulePar = null;
 
     #[ORM\Column(type: Types::DATETIME_IMMUTABLE, nullable: true)]
+    #[Groups(['location:detail'])]
     private ?\DateTimeImmutable $dateAnnulation = null;
+
+    #[Groups(['location:detail'])]
+    public function getRealiseParId(): ?int
+    {
+        return $this->realisePar?->getId();
+    }
+
+    #[Groups(['location:detail'])]
+    public function getAnnuleParId(): ?int
+    {
+        return $this->annulePar?->getId();
+    }
 
     public function getId(): ?int
     {

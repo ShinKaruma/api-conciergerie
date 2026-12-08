@@ -83,6 +83,12 @@ try {
         ->setRoles(['ROLE_USER'])->setType('CONCIERGE')
         ->setNom('Staff')->setPrenom('Test')->setTelephone('0000000000');
     $em->persist((new Concierge())->setUser($staff));
+    $foreignStaff = (new User())->setConciergerie($ownerB->getUser()->getConciergerie())
+        ->setEmail('foreignstaff@example.test')
+        ->setPassword(password_hash('fixture-password', PASSWORD_BCRYPT, ['cost' => 4]))
+        ->setRoles(['ROLE_USER'])->setType('CONCIERGE')
+        ->setNom('Staff')->setPrenom('Foreign')->setTelephone('0000000000');
+    $em->persist((new Concierge())->setUser($foreignStaff));
     $apartment = (new Appartement())->setNom('Test apartment')->setLieu('Test street')
         ->setNumero('5')->setCodeCle('')->setCodePorte('')->setNbKitDispo(3)->setProprietaire($ownerA);
     $location = (new Location())->setAppartement($apartment)
@@ -114,7 +120,7 @@ try {
     $kernel->shutdown();
 
     $checks = 0;
-    $request = static function (string $method, string $path, ?string $token, array $expected, ?array $payload = null) use (&$checks): array {
+    $request = static function (string $method, string $path, ?string $token, array $expected, array|object|null $payload = null) use (&$checks): array {
         $kernel = new Kernel('test', true);
         $kernel->boot();
         $kernel->getContainer()->get('doctrine')->getConnection()->executeStatement('PRAGMA foreign_keys = ON');
@@ -265,6 +271,58 @@ try {
     $expect(in_array($createdBooking['id'], array_column($calendar, 'id'), true), 'Calendar must contain the new booking.');
     $request('DELETE', $bookingPath, $tokenA, [204]);
     $request('DELETE', '/api/locations/'.$next['id'], $staffToken, [204]);
+
+    $foreignStaffToken = $login('foreignstaff@example.test');
+    $emptyObject = (object) [];
+    $assign = static function (string $type, ?int $tariff, int $quantity = 1) use ($request, $staffToken, $locationId): array {
+        $catalog = $request('POST', '/api/services', $staffToken, [201], [
+            'nom' => 'Fixture '.$type, 'typeTarification' => $type, 'tarif' => $tariff,
+        ]);
+        $assigned = $request('POST', '/api/location_services', $staffToken, [201], [
+            'locationId' => $locationId, 'serviceId' => $catalog['id'], 'quantite' => $quantity,
+        ]);
+
+        return [$catalog['id'], '/api/location_services/'.$assigned['id'], $assigned['id']];
+    };
+    [, $freePath] = $assign('GRATUIT', null);
+    [$unitCatalog, $unitPath, $unitId] = $assign('UNITE', 1200, 3);
+    [, $hourPath] = $assign('HORAIRE', 3333);
+    [, $customPath] = $assign('PERSONNALISE', null);
+    [, $cancelPath, $cancelId] = $assign('UNITE', 700);
+    $request('POST', $freePath.'/realiser', null, [401], $emptyObject);
+    $request('POST', $freePath.'/realiser', $tokenA, [403], $emptyObject);
+    $request('POST', $freePath.'/realiser', $foreignStaffToken, [403, 404], $emptyObject);
+    $request('POST', $cancelPath.'/annuler', $tokenA, [403], $emptyObject);
+    $request('POST', $cancelPath.'/annuler', $foreignStaffToken, [403, 404], $emptyObject);
+    $request('POST', $freePath.'/realiser', $staffToken, [400, 422], ['statut' => 'REALISEE', 'montantTotal' => 999]);
+    $request('POST', $freePath.'/realiser', $staffToken, [422], ['dureeReelle' => 15]);
+    $free = $request('POST', $freePath.'/realiser', $staffToken, [200], $emptyObject);
+    $expect($free['statut'] === 'REALISEE' && $free['montantTotal'] === 0
+        && $free['dateRealisation'] !== null && $free['realiseParId'] > 0,
+        'Free realization must retain an audit actor, date and zero amount.');
+    $request('PATCH', '/api/services/'.$unitCatalog, $staffToken, [200], ['nom' => 'Updated catalog', 'tarif' => 9999]);
+    $unit = $request('POST', $unitPath.'/realiser', $staffToken, [200], $emptyObject);
+    $expect($unit['montantTotal'] === 3600 && $unit['tarifUnitaireApplique'] === 1200
+        && $unit['nomServiceApplique'] === 'Fixture UNITE', 'Catalog edits must preserve the price and label at assignment.');
+    $request('POST', $hourPath.'/realiser', $staffToken, [422], $emptyObject);
+    $request('POST', $hourPath.'/realiser', $staffToken, [422], ['dureeReelle' => -5]);
+    $hour = $request('POST', $hourPath.'/realiser', $staffToken, [200], ['dureeReelle' => 45]);
+    $expect($hour['montantTotal'] === 2500 && $hour['dureeReelle'] === 45, 'Hourly calculation must round to cents.');
+    $request('POST', $customPath.'/realiser', $staffToken, [422], $emptyObject);
+    $custom = $request('POST', $customPath.'/realiser', $staffToken, [200], ['montantPersonnalise' => 7210]);
+    $expect($custom['montantTotal'] === 7210, 'Custom prices must be accepted in cents.');
+    $request('POST', $cancelPath.'/annuler', $staffToken, [422], ['dureeReelle' => 1]);
+    $canceled = $request('POST', $cancelPath.'/annuler', $staffToken, [200], $emptyObject);
+    $expect($canceled['statut'] === 'ANNULEE' && $canceled['dateAnnulation'] !== null
+        && $canceled['annuleParId'] > 0 && $canceled['montantTotal'] === null,
+        'Cancellation must retain the actor and date without billing the assignment.');
+    $request('POST', $freePath.'/realiser', $staffToken, [409], $emptyObject);
+    $request('POST', $freePath.'/annuler', $staffToken, [409], $emptyObject);
+    $request('POST', $cancelPath.'/realiser', $staffToken, [409], $emptyObject);
+    $request('POST', $cancelPath.'/annuler', $staffToken, [409], $emptyObject);
+    $servicesById = array_column($request('GET', $locationPath, $tokenA, [200])['services'], null, 'id');
+    $expect($servicesById[$unitId]['montantTotal'] === 3600 && $servicesById[$cancelId]['statut'] === 'ANNULEE',
+        'Rental detail must retain the realized amount and the canceled assignment.');
 
     $request('DELETE', $locationPath, $tokenB, [403, 404]);
     $request('DELETE', $locationPath, $tokenA, [204]);
