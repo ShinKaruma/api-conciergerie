@@ -2,6 +2,7 @@
 
 namespace App\Repository;
 
+use App\Entity\Appartement;
 use App\Entity\Location;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
@@ -42,6 +43,22 @@ class LocationRepository extends ServiceEntityRepository
             ->orderBy('l.dateDebut', 'ASC')
             ->getQuery()
             ->getResult();
+    }
+
+    public function overlaps(Appartement $apartment, \DateTimeInterface $start, \DateTimeInterface $end, ?int $excluding): bool
+    {
+        $query = $this->createQueryBuilder('l')
+            ->select('l.id')
+            ->where('l.appartement = :apartment AND l.dateDebut < :end AND l.dateFin > :start')
+            ->setParameter('apartment', $apartment)
+            ->setParameter('end', $end)
+            ->setParameter('start', $start)
+            ->setMaxResults(1);
+        if ($excluding !== null) {
+            $query->andWhere('l.id <> :excluded')->setParameter('excluded', $excluding);
+        }
+
+        return $query->getQuery()->getOneOrNullResult() !== null;
     }
 
     public function findBetweenForConciergerie(

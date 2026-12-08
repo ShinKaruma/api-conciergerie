@@ -20,6 +20,8 @@ use ApiPlatform\Doctrine\Orm\Filter\ExactFilter;
 use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Delete;
 use ApiPlatform\Metadata\Patch;
+use App\Dto\CreateLocationInput;
+use App\State\CreateLocationProcessor;
 use App\State\UpdateLocationDatesProcessor;
 use Symfony\Component\Validator\Constraints as Assert;
 
@@ -36,7 +38,13 @@ use Symfony\Component\Validator\Constraints as Assert;
                 ),
             ]
         ),
-        new Post(),
+        new Post(
+            security: "is_granted('ROLE_USER') and user.getTypeUser() in ['CONCIERGE', 'PROPRIETAIRE']",
+            input: CreateLocationInput::class,
+            processor: CreateLocationProcessor::class,
+            normalizationContext: ['groups' => ['location:detail']],
+            denormalizationContext: ['allow_extra_attributes' => false],
+        ),
         new Patch(
             inputFormats: ['json' => ['application/merge-patch+json']],
             normalizationContext: ['groups' => ['location:detail']],

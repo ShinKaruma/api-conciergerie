@@ -200,6 +200,42 @@ try {
     $expect((new DateTimeImmutable($updated['dateFin']))->getTimestamp()
         === (new DateTimeImmutable('2030-01-08T10:00:00Z'))->getTimestamp(),
         'Rental patch must store the requested end date. Received '.$updated['dateFin']);
+
+    $start = (new DateTimeImmutable('tomorrow 10:00'))->modify('+2 days');
+    $booking = [
+        'appartementId' => (int) basename($aptPath),
+        'dateDebut' => $start->format(DATE_ATOM),
+        'dateFin' => $start->modify('+3 hours')->format(DATE_ATOM),
+    ];
+    $request('POST', '/api/locations', null, [401], $booking);
+    $request('POST', '/api/locations', $tokenB, [403, 404], $booking);
+    $request('POST', '/api/locations', $tokenA, [404], array_replace($booking, ['appartementId' => 9999]));
+    $request('POST', '/api/locations', $tokenA, [422], ['appartementId' => $booking['appartementId']]);
+    $request('POST', '/api/locations', $tokenA, [422], array_replace($booking, ['dateFin' => $booking['dateDebut']]));
+    $request('POST', '/api/locations', $tokenA, [400, 422], $booking + ['locataire' => ['id' => 1]]);
+    $request('POST', '/api/locations', $tokenA, [400, 422], $booking + ['services' => []]);
+    $createdBooking = $request('POST', '/api/locations', $tokenA, [201], $booking + [
+        'locataire' => ['nom' => 'Fictif', 'prenom' => 'Test', 'telephone' => '0102030405'],
+    ]);
+    $expect(($createdBooking['locataire']['nom'] ?? null) === 'Fictif', 'New booking must include its new tenant.');
+    $request('POST', '/api/locations', $staffToken, [409], $booking);
+    $next = $request('POST', '/api/locations', $staffToken, [201], array_replace($booking, [
+        'dateDebut' => $booking['dateFin'],
+        'dateFin' => $start->modify('+6 hours')->format(DATE_ATOM),
+    ]));
+    $expect(($next['locataire'] ?? null) === null, 'A tenant must be optional and never inherited.');
+    $bookingPath = '/api/locations/'.$createdBooking['id'];
+    $request('PATCH', $bookingPath, $tokenA, [409], ['dateFin' => $start->modify('+4 hours')->format(DATE_ATOM)]);
+    $request('GET', $bookingPath, $tokenA, [200]);
+    $days = $request('GET', '/api/planning', $tokenA, [200]);
+    $bookingEvents = array_filter(array_merge(...array_column($days, 'events')),
+        static fn (array $event): bool => $event['location']['id'] === $createdBooking['id']);
+    $expect(count($bookingEvents) === 2, 'The planning must show the new arrival and departure.');
+    $calendar = $request('GET', '/api/calendar?from='.$start->format('Y-m-d').'&to='.$start->modify('+1 day')->format('Y-m-d'), $tokenA, [200]);
+    $expect(in_array($createdBooking['id'], array_column($calendar, 'id'), true), 'Calendar must contain the new booking.');
+    $request('DELETE', $bookingPath, $tokenA, [204]);
+    $request('DELETE', '/api/locations/'.$next['id'], $staffToken, [204]);
+
     $request('DELETE', $locationPath, $tokenB, [403, 404]);
     $request('DELETE', $locationPath, $tokenA, [204]);
     $request('GET', $servicePath, $tokenA, [404]);
