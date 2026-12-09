@@ -37,4 +37,7 @@ final class OfflineReceipt
 
     #[ORM\Column(nullable: true)]
     private ?int $conflictId = null;
+
+    #[ORM\Column(length: 32, nullable: true)]
+    private ?string $outcome = null;
 }

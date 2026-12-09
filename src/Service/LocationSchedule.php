@@ -6,7 +6,6 @@ use App\Entity\Location;
 use App\Repository\LocationRepository;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
-use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 
 final class LocationSchedule
@@ -36,7 +35,7 @@ final class LocationSchedule
             // Serialize new bookings and rescheduling for the same apartment.
             $this->em->lock($apartment, LockMode::PESSIMISTIC_WRITE);
             if ($this->locations->overlaps($apartment, $start, $end, $location->getId())) {
-                throw new ConflictHttpException('Une location occupe déjà cet appartement aux horaires indiqués.');
+                throw new RentalOverlap();
             }
             $location->setDateDebut($start)->setDateFin($end);
             $this->em->persist($location);
