@@ -17,7 +17,8 @@ use Symfony\Component\HttpFoundation\Request;
 
 require dirname(__DIR__).'/vendor/autoload.php';
 
-if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
+$postgres = getenv('CONCIERGERIE_SMOKE_POSTGRES_URL') ?: null;
+if ($postgres === null && !in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     throw new RuntimeException('Run with PDO SQLite enabled.');
 }
 
@@ -45,6 +46,9 @@ try {
     if (str_starts_with($directory, '/')) {
         $settings['DATABASE_URL'] = 'sqlite:////'.ltrim($directory, '/').'/management.sqlite';
     }
+    if ($postgres !== null) {
+        $settings['DATABASE_URL'] = $postgres;
+    }
     foreach ($settings as $name => $value) {
         $_SERVER[$name] = $_ENV[$name] = $value;
     }
@@ -52,6 +56,9 @@ try {
     $kernel = new Kernel('test', true);
     $kernel->boot();
     $em = $kernel->getContainer()->get('doctrine')->getManager();
+    if ($postgres !== null && $em->getConnection()->createSchemaManager()->listTableNames() !== []) {
+        throw new RuntimeException('Use an empty, disposable PostgreSQL test database.');
+    }
     (new SchemaTool($em))->createSchema($em->getMetadataFactory()->getAllMetadata());
 
     $makeOwner = static function (string $code) use ($em): Proprietaire {
@@ -109,6 +116,28 @@ try {
         $em->persist($entity);
     }
     $em->flush();
+    if ($postgres !== null) {
+        // Recreate the pre-upgrade shape around already stored business data.
+        $connection = $em->getConnection();
+        $connection->executeStatement('DROP TABLE offline_conflict, offline_receipt');
+        foreach (['appartement', 'location', 'location_service', 'service'] as $table) {
+            $connection->executeStatement('ALTER TABLE '.$table.' DROP revision');
+        }
+        foreach (['Version20261209110000', 'Version20261209113000'] as $version) {
+            require_once dirname(__DIR__).'/migrations/'.$version.'.php';
+            $class = 'DoctrineMigrations\\'.$version;
+            $migration = new $class($connection, new \Psr\Log\NullLogger());
+            $connection->transactional(static function () use ($connection, $migration): void {
+                $migration->up($connection->createSchemaManager()->introspectSchema());
+                foreach ($migration->getSql() as $query) {
+                    $connection->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());
+                }
+            });
+        }
+        if ((int) $connection->fetchOne('SELECT revision FROM location WHERE id = ?', [$location->getId()]) !== 1) {
+            throw new RuntimeException('An existing rental must survive the migrations with its initial revision.');
+        }
+    }
     $aptPath = '/api/appartements/'.$apartment->getId();
     $locationPath = '/api/locations/'.$location->getId();
     $servicePath = '/api/location_services/'.$line->getId();
@@ -120,11 +149,13 @@ try {
     $kernel->shutdown();
 
     $checks = 0;
-    $request = static function (string $method, string $path, ?string $token, array $expected, array|object|null $payload = null) use (&$checks): array {
+    $request = static function (string $method, string $path, ?string $token, array $expected, array|object|null $payload = null, array $headers = []) use (&$checks, $postgres): array {
         $kernel = new Kernel('test', true);
         $kernel->boot();
-        $kernel->getContainer()->get('doctrine')->getConnection()->executeStatement('PRAGMA foreign_keys = ON');
-        $server = ['HTTP_ACCEPT' => 'application/json'];
+        if ($postgres === null) {
+            $kernel->getContainer()->get('doctrine')->getConnection()->executeStatement('PRAGMA foreign_keys = ON');
+        }
+        $server = ['HTTP_ACCEPT' => 'application/json', ...$headers];
         if ($token !== null) {
             $server['HTTP_AUTHORIZATION'] = 'Bearer '.$token;
         }
@@ -324,6 +355,118 @@ try {
     $expect($servicesById[$unitId]['montantTotal'] === 3600 && $servicesById[$cancelId]['statut'] === 'ANNULEE',
         'Rental detail must retain the realized amount and the canceled assignment.');
 
+    $key = static fn (int $number, ?int $revision = null): array => [
+        'HTTP_IDEMPOTENCY_KEY' => sprintf('688bb694-afb5-435a-93bb-%012d', $number),
+        ...($revision === null ? [] : ['HTTP_X_BASE_REVISION' => (string) $revision]),
+    ];
+    $receipt = $request('POST', '/api/locations', $tokenA, [201], $booking, $key(1));
+    $expect($receipt === $request('POST', '/api/locations', $tokenA, [201], $booking, $key(1)),
+        'A lost response must replay the original rental ID and revision.');
+    $changedBooking = array_replace($booking, ['dateFin' => $start->modify('+2 hours')->format(DATE_ATOM)]);
+    $expect($request('POST', '/api/locations', $tokenA, [409], $changedBooking, $key(1))['code'] === 'idempotency_key_reused',
+        'An operation key must be bound to the exact request.');
+    $request('POST', '/api/locations', $tokenB, [403, 404], $booking, $key(1));
+    $queuedPath = '/api/locations/'.$receipt['id'];
+    $patch = ['dateFin' => $changedBooking['dateFin']];
+    $updated = $request('PATCH', $queuedPath, $tokenA, [200], $patch, $key(2, $receipt['revision']));
+    $expect($updated['revision'] > $receipt['revision'], 'An edit must advance the revision.');
+    $expect($updated === $request('PATCH', $queuedPath, $tokenA, [200], $patch, $key(2, $receipt['revision'])),
+        'Replaying a committed update must return its original revision.');
+    $conflict = $request('PATCH', $queuedPath, $staffToken, [409], $patch, $key(3, $receipt['revision']));
+    $expect($conflict['code'] === 'stale_revision' && $conflict['conflictId'] > 0,
+        'A second actor must get a persistent optimistic conflict.');
+    $expect($conflict === $request('PATCH', $queuedPath, $staffToken, [409], $patch, $key(3, $receipt['revision'])),
+        'Replaying a stale operation must return the same conflict.');
+    $expect(count($request('GET', '/api/offline-conflicts', $tokenA, [200])['items']) === 1,
+        'The owner must see a conflict created by a concierge on their property.');
+    $expect($request('GET', '/api/offline-conflicts', $tokenB, [200])['items'] === [],
+        'A different agency must see none of these conflicts.');
+    $dismiss = '/api/offline-conflicts/'.$conflict['conflictId'].'/dismiss';
+    $request('POST', $dismiss, $tokenB, [404]);
+    $resolution = $key(30, $updated['revision']) + ['HTTP_X_RESOLVE_CONFLICT' => (string) $conflict['conflictId']];
+    $request('PATCH', $queuedPath, $tokenA, [422], ['dateFin' => $start->modify('-1 hour')->format(DATE_ATOM)], $resolution);
+    $expect(count($request('GET', '/api/offline-conflicts', $tokenA, [200])['items']) === 1,
+        'A failed validation must roll back a resolution claim.');
+    $request('PATCH', $queuedPath, $tokenA, [409], $patch, $resolution);
+    $resolution['HTTP_IDEMPOTENCY_KEY'] = $key(31)['HTTP_IDEMPOTENCY_KEY'];
+    $updated = $request('PATCH', $queuedPath, $tokenA, [200], $patch, $resolution);
+    $request('POST', $dismiss, $staffToken, [409]);
+    $request('PATCH', $queuedPath, $tokenB, [404], $patch, $key(3, $receipt['revision']));
+    $request('DELETE', $queuedPath, $tokenA, [204], null, $key(4, $updated['revision']));
+    $request('DELETE', $queuedPath, $tokenA, [204], null, $key(4, $updated['revision']));
+    $request('GET', $queuedPath, $tokenA, [404]);
+    $assignment = $request('GET', $servicePath, $staffToken, [200]);
+    $actionRevision = $assignment['revision'];
+    $action = $request('POST', $servicePath.'/annuler', $staffToken, [200], (object) [], $key(5, $actionRevision));
+    $expect($action === $request('POST', $servicePath.'/annuler', $staffToken, [200], (object) [], $key(5, $actionRevision)),
+        'Replaying a service action must not run a second transition.');
+    $expect($request('POST', $servicePath.'/realiser', $staffToken, [409], (object) [], $key(6, $actionRevision))['code'] === 'stale_revision',
+        'A competing action must keep the original service transition.');
+    if ($postgres !== null) {
+        $race = static function (array $operations) use ($settings, $directory): array {
+            $workers = [];
+            foreach ($operations as $operation) {
+                $fixture = $directory.'/race-'.bin2hex(random_bytes(6));
+                file_put_contents($fixture.'.json', json_encode($operation + ['settings' => $settings], JSON_THROW_ON_ERROR));
+                $process = proc_open([PHP_BINARY, __DIR__.'/offline_concurrency_worker.php', $fixture.'.json'],
+                    [0 => ['file', $fixture.'.json', 'r'], 1 => ['file', $fixture.'.out', 'w'],
+                        2 => ['file', $fixture.'.err', 'w']], $pipes);
+                if (!is_resource($process)) throw new RuntimeException('Could not launch PostgreSQL race worker.');
+                $workers[] = [$process, $fixture];
+            }
+            $statuses = [];
+            foreach ($workers as [$process, $fixture]) {
+                $status = proc_close($process);
+                $output = trim((string) file_get_contents($fixture.'.out'));
+                if (!preg_match('/^[1-5]\d\d$/D', $output)) {
+                    $diagnostic = (string) file_get_contents($fixture.'.err');
+                    preg_match('/^PHP Fatal error:\s*(.*)$/m', $diagnostic, $fatal);
+                    throw new RuntimeException('PostgreSQL race worker failed ('.$status.'): '.($fatal[1] ?? substr($diagnostic, -350)));
+                }
+                $statuses[] = (int) $output;
+            }
+            sort($statuses);
+
+            return $statuses;
+        };
+        // Build the worker container once so route compilation does not dominate the race.
+        $warm = new Kernel('test', true);
+        $warm->boot();
+        $warm->shutdown();
+        $raceBooking = $request('POST', '/api/locations', $tokenA, [201], $booking, $key(40));
+        $racePath = '/api/locations/'.$raceBooking['id'];
+        $first = ['method' => 'PATCH', 'path' => $racePath, 'token' => $tokenA,
+            'payload' => ['dateFin' => $start->modify('+2 hours')->format(DATE_ATOM)],
+            'headers' => $key(41, $raceBooking['revision'])];
+        $second = ['method' => 'PATCH', 'path' => $racePath, 'token' => $staffToken,
+            'payload' => ['dateFin' => $start->modify('+90 minutes')->format(DATE_ATOM)],
+            'headers' => $key(42, $raceBooking['revision'])];
+        $expect($race([$first, $second]) === [200, 409], 'Concurrent edits must have exactly one winner.');
+        $open = $request('GET', '/api/offline-conflicts', $tokenA, [200])['items'];
+        $raceConflict = array_values(array_filter($open,
+            static fn (array $row): bool => $row['entityId'] === $raceBooking['id'] && $row['resource'] === 'locations'))[0]['id'];
+        $dismissAction = ['method' => 'POST', 'path' => '/api/offline-conflicts/'.$raceConflict.'/dismiss',
+            'headers' => [], 'payload' => null];
+        $expect($race([$dismissAction + ['token' => $staffToken], $dismissAction + ['token' => $tokenA]]) === [204, 409],
+            'Only one concurrent resolution may close the same conflict.');
+        $request('DELETE', $racePath, $tokenA, [204]);
+        $claimA = ['method' => 'POST', 'path' => '/api/locations', 'token' => $tokenA,
+            'payload' => $booking, 'headers' => $key(50)];
+        $claimB = array_replace($claimA, ['token' => $staffToken, 'headers' => $key(51)]);
+        $expect($race([$claimA, $claimB]) === [201, 409], 'Concurrent overlapping bookings must serialize by apartment.');
+        $all = $request('GET', '/api/locations?appartement='.$apartment->getId(), $tokenA, [200]);
+        $conflicting = array_values(array_filter($all, static fn (array $row): bool =>
+            (new DateTimeImmutable($row['dateDebut']))->getTimestamp() === $start->getTimestamp()));
+        $expect(count($conflicting) === 1, 'Only one overlapping booking can be stored.');
+        $request('DELETE', '/api/locations/'.$conflicting[0]['id'], $tokenA, [204]);
+
+        [, $raceService] = $assign('GRATUIT', null);
+        $serviceRevision = $request('GET', $raceService, $staffToken, [200])['revision'];
+        $complete = ['method' => 'POST', 'path' => $raceService.'/realiser', 'token' => $staffToken,
+            'payload' => (object) [], 'headers' => $key(52, $serviceRevision)];
+        $cancel = array_replace($complete, ['path' => $raceService.'/annuler', 'headers' => $key(53, $serviceRevision)]);
+        $expect($race([$complete, $cancel]) === [200, 409], 'Concurrent service transitions must have exactly one winner.');
+    }
     $request('DELETE', $locationPath, $tokenB, [403, 404]);
     $request('DELETE', $locationPath, $tokenA, [204]);
     $request('GET', $servicePath, $tokenA, [404]);
@@ -387,7 +530,7 @@ try {
     ]);
     $request('GET', '/api/me', $newTokens['token'], [200]);
     $request('GET', '/api/me', $tokenB, [200]);
-    echo "$checks checks passed on disposable SQLite data.\n";
+    echo "$checks checks passed on disposable ".($postgres === null ? 'SQLite' : 'PostgreSQL')." data.\n";
 } finally {
     foreach (glob($directory.'/*') ?: [] as $file) {
         unlink($file);

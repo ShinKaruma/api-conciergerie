@@ -70,6 +70,16 @@ class Appartement
     #[Groups(['appartement:detail', 'appartement:list', 'location:detail', 'location:list', 'planning:read'])]
     private ?int $id = null;
 
+    #[ORM\Version]
+    #[ORM\Column(type: 'integer', options: ['default' => 1])]
+    #[Groups(['appartement:list', 'appartement:detail'])]
+    private int $revision = 1;
+
+    public function getRevision(): int
+    {
+        return $this->revision;
+    }
+
     #[ORM\Column(length: 255)]
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list', 'location:detail', 'location:list', 'planning:read'])]
     #[Assert\NotBlank(normalizer: 'trim', groups: ['appartement:edit'])]

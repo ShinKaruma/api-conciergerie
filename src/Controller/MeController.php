@@ -22,7 +22,7 @@ final class MeController extends AbstractController
         return $this->json(
             $user,
             200,
-            [],
+            ['X-Offline-Write-Version' => '1'],
             ['groups' => ['user:me']]
         );
     }
