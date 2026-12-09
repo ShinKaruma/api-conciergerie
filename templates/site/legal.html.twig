@@ -1,0 +1,9 @@
+{% extends 'site/layout.html.twig' %}
+{% set titles = {'mentions-legales':'Mentions légales','confidentialite':'Politique de confidentialité','donnees':'Traitement des données','conditions-utilisation':'Conditions d’utilisation','conditions-commerciales':'Conditions commerciales'} %}
+{% block title %}{{ titles[topic] }} · Concierway{% endblock %}
+{% block body %}
+<section class="page narrow"><h1>{{ titles[topic] }}</h1>
+{% if topic in ['confidentialite','donnees'] %}<p>Le formulaire recueille des informations professionnelles pour traiter les demandes de présentation et d’accès.</p>{% endif %}
+<p>Document en préparation. À compléter avant la publication commerciale.</p>
+</section>
+{% endblock %}

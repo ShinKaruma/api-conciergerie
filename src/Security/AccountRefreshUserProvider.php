@@ -21,7 +21,7 @@ final class AccountRefreshUserProvider implements UserProviderInterface
     {
         $user = preg_match('/^([1-9][0-9]*):[a-f0-9]{64}$/D', $identifier, $match)
             ? $this->users->find((int) $match[1]) : null;
-        if ($user === null || !hash_equals(RefreshToken::identityFor($user), $identifier)) {
+        if ($user === null || !$user->emailVerified || $user->getConciergerie()?->commercialState === 'SUSPENDED' || !hash_equals(RefreshToken::identityFor($user), $identifier)) {
             throw new UserNotFoundException();
         }
 

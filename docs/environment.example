@@ -1,0 +1,17 @@
+# Copier les valeurs adaptées vers une configuration locale ignorée par Git.
+APP_ENV=dev
+APP_SECRET=
+DATABASE_URL=postgresql://concierway@127.0.0.1:5432/concierway?serverVersion=16
+JWT_SECRET_KEY=config/jwt/private.pem
+JWT_PUBLIC_KEY=config/jwt/public.pem
+JWT_PASSPHRASE=
+DEFAULT_URI=http://localhost:8000
+CORS_ALLOW_ORIGIN=^http://localhost:8000$
+CONCIERWAY_PUBLIC_URL=http://localhost:8000
+CONCIERWAY_PUBLIC_HOST=
+CONCIERWAY_ADMIN_HOST=
+CONCIERWAY_API_HOST=
+CONCIERWAY_INDEXABLE=0
+CONCIERWAY_MAIL_FROM=no-reply@example.test
+CONCIERWAY_CONTACT_TO=operator@example.test
+MAILER_DSN=smtp://127.0.0.1:1025

@@ -38,12 +38,48 @@ class Conciergerie
     #[Groups(['conciergerie:list', 'conciergerie:detail', 'user:me', 'proprietaire:detail'])]
     private ?string $nom = null;
 
-    #[ORM\Column(length: 5)]
+    #[ORM\Column(length: 40, unique: true, nullable: true)]
     private ?string $codeSynchro = null;
 
     #[ORM\OneToMany(mappedBy: 'conciergerie', targetEntity: User::class)]
     #[MaxDepth(1)]
     private Collection $users;
+
+    public const PLANS = ['STANDARD', 'TRIAL', 'FOUNDER', 'INTERNAL'];
+    public const STATES = ['ACTIVE', 'REGULARIZATION', 'SUSPENDED'];
+
+    #[ORM\Column(length: 16, options: ['default' => 'INTERNAL'])]
+    public string $plan = 'INTERNAL';
+
+    #[ORM\Column(length: 16, options: ['default' => 'ACTIVE'])]
+    public string $commercialState = 'ACTIVE';
+
+    #[ORM\Column(nullable: true)]
+    public ?int $staffLimit = null;
+
+    #[ORM\Column(options: ['default' => 0])]
+    public int $monthlyCents = 0;
+
+    #[ORM\Column(options: ['default' => true])]
+    public bool $acceptingRegistrations = true;
+
+    #[ORM\Column(length: 180, nullable: true)]
+    public ?string $billingEmail = null;
+
+    #[ORM\Column(type: 'text', nullable: true)]
+    public ?string $commercialNotes = null;
+
+    #[ORM\Column(type: 'date_immutable', nullable: true)]
+    public ?\DateTimeImmutable $startedOn = null;
+
+    #[ORM\Column(type: 'date_immutable', nullable: true)]
+    public ?\DateTimeImmutable $trialEndsOn = null;
+
+    #[ORM\Column(type: 'date_immutable', nullable: true)]
+    public ?\DateTimeImmutable $paidThrough = null;
+
+    #[ORM\Column(type: 'date_immutable', nullable: true)]
+    public ?\DateTimeImmutable $regularizeThrough = null;
 
     public function __construct()
     {
@@ -71,7 +107,7 @@ class Conciergerie
         return $this->codeSynchro;
     }
 
-    public function setCodeSynchro(string $codeSynchro): static
+    public function setCodeSynchro(?string $codeSynchro): static
     {
         $this->codeSynchro = $codeSynchro;
         return $this;

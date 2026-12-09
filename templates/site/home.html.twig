@@ -1,0 +1,21 @@
+{% extends 'site/layout.html.twig' %}
+{% block title %}Concierway · Logiciel de gestion pour conciergeries{% endblock %}
+{% block body %}
+<section class="hero">
+  <div>
+    <p class="eyebrow">Logiciel de gestion pour conciergeries</p>
+    <h1>Votre conciergerie, partout avec vous.</h1>
+    <p class="lead">Retrouvez vos appartements, vos séjours et les prestations de votre équipe dans une seule application Android.</p>
+    <div class="actions"><a class="button" href="{{ path('site_access') }}">Demander un accès</a><a href="{{ path('site_features') }}">Voir les fonctionnalités</a></div>
+  </div>
+  <div class="placeholder hero-image">Emplacement de l’illustration principale</div>
+</section>
+<section class="section">
+  <h2>Le quotidien de votre équipe</h2>
+  <div class="cards">
+    <article><h3>Organiser les séjours</h3><p>Consultez les arrivées et les départs depuis le planning ou le calendrier.</p></article>
+    <article><h3>Suivre les prestations</h3><p>Préparez les services par location et suivez leur réalisation.</p></article>
+    <article><h3>Travailler hors ligne</h3><p>Consultez vos données synchronisées et enregistrez vos changements pendant la période hors ligne autorisée de 24 heures.</p></article>
+  </div>
+</section>
+{% endblock %}

@@ -84,6 +84,12 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     #[Groups(['user:me'])]
     private ?Concierge $concierge = null;
 
+    #[ORM\Column(options: ['default' => true])]
+    public bool $emailVerified = true;
+
+    #[ORM\Column(nullable: true)]
+    public ?\DateTimeImmutable $registrationUntil = null;
+
     public function getId(): ?int
     {
         return $this->id;

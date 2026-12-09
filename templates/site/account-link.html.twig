@@ -1,0 +1,15 @@
+{% extends 'site/layout.html.twig' %}
+{% set noindex = true %}
+{% block body %}
+<section class="page narrow">
+<h1>{{ purpose == 'reset' ? 'Récupérer votre compte' : 'Confirmer votre adresse email' }}</h1>
+{% if sent %}<p>Si cette adresse est associée à un compte concerné, vous recevrez un lien par email.</p>
+{% else %}
+<form method="post" class="form-layout">
+<input type="hidden" name="_token" value="{{ csrf_token('account-link:' ~ purpose) }}">
+<label>Adresse email<input type="email" name="email" required maxlength="180" autocomplete="email"></label>
+<button class="button" type="submit">Envoyer un lien</button>
+</form>
+{% endif %}
+</section>
+{% endblock %}

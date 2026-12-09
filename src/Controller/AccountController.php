@@ -4,7 +4,7 @@ namespace App\Controller;
 
 use App\Entity\RefreshToken;
 use App\Entity\User;
-use App\Repository\UserRepository;
+use App\Service\AccountActions;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -13,15 +13,18 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\Routing\Attribute\Route;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 
 final class AccountController extends AbstractController
 {
     #[Route('/api/me/profile', name: 'api_account_profile', methods: ['PATCH'])]
     public function updateProfile(
         Request $request,
-        UserRepository $users,
+        AccountActions $accounts,
         UserPasswordHasherInterface $passwords,
         EntityManagerInterface $em,
+        #[Autowire(service: 'limiter.public_account')] RateLimiterFactoryInterface $limiter,
     ): JsonResponse {
         $user = $this->getUser();
         if (!$user instanceof User) {
@@ -45,7 +48,7 @@ final class AccountController extends AbstractController
             $profile[$field] = $value;
         }
 
-        $email = $profile['email'] ?? $user->getEmail();
+        $email = isset($profile['email']) ? strtolower($profile['email']) : $user->getEmail();
         if (isset($profile['email']) && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
             return $this->error('invalid_email', 422);
         }
@@ -53,7 +56,10 @@ final class AccountController extends AbstractController
             if (!$passwords->isPasswordValid($user, $data['currentPassword'] ?? '')) {
                 return $this->error('incorrect_password', 422);
             }
-            if ($users->findOneBy(['email' => $email]) !== null) {
+            if (!$limiter->create('change-email:'.$user->getId())->consume()->isAccepted()) {
+                return $this->error('try_later', 429);
+            }
+            if ($accounts->findEmail($email) !== null) {
                 return $this->error('email_in_use', 409);
             }
         }
@@ -71,13 +77,17 @@ final class AccountController extends AbstractController
 
         $user->setNom($profile['nom'] ?? $user->getNom())
             ->setPrenom($profile['prenom'] ?? $user->getPrenom())
-            ->setTelephone($profile['telephone'] ?? $user->getTelephone())
-            ->setEmail($email);
+            ->setTelephone($profile['telephone'] ?? $user->getTelephone());
 
         try {
             $em->flush();
         } catch (UniqueConstraintViolationException) {
             return $this->error('email_in_use', 409);
+        }
+
+        if ($email !== $user->getEmail()) {
+            $accounts->issue($user, 'change', $email);
+            return $this->json($user, 202, ['X-Email-Confirmation-Required' => 'true'], ['groups' => ['user:me']]);
         }
 
         return $this->json($user, context: ['groups' => ['user:me']]);

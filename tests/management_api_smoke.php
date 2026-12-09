@@ -33,12 +33,18 @@ try {
     }
     file_put_contents($directory.'/private.pem', $privateKey);
     file_put_contents($directory.'/public.pem', openssl_pkey_get_details($key)['key']);
+    $testIp = '2001:db8:'.implode(':', str_split(bin2hex(random_bytes(6)), 4)).'::1';
     $settings = [
+        'CONCIERGERIE_SMOKE_CLIENT_IP' => $testIp,
         'APP_ENV' => 'test',
         'APP_SECRET' => bin2hex(random_bytes(16)),
         'DATABASE_URL' => 'sqlite:///'.ltrim($directory, '/').'/management.sqlite',
         'DEFAULT_URI' => 'http://localhost',
         'CORS_ALLOW_ORIGIN' => '^http://localhost$',
+        'CONCIERWAY_MAIL_FROM' => 'no-reply@example.test',
+        'CONCIERWAY_CONTACT_TO' => 'contact@example.test',
+        'CONCIERWAY_PUBLIC_URL' => 'http://localhost',
+        'MAILER_DSN' => 'null://null',
         'JWT_SECRET_KEY' => $directory.'/private.pem',
         'JWT_PUBLIC_KEY' => $directory.'/public.pem',
         'JWT_PASSPHRASE' => '',
@@ -119,11 +125,21 @@ try {
     if ($postgres !== null) {
         // Recreate the pre-upgrade shape around already stored business data.
         $connection = $em->getConnection();
-        $connection->executeStatement('DROP TABLE offline_conflict, offline_receipt');
+        $connection->executeStatement('DROP TABLE account_ticket, commercial_event, platform_admin, access_request, offline_conflict, offline_receipt');
+        $connection->executeStatement('ALTER TABLE "user" DROP email_verified, DROP registration_until');
+        foreach ($connection->createSchemaManager()->listTableIndexes('conciergerie') as $index) {
+            if ($index->isUnique() && $index->getColumns() === ['code_synchro']) {
+                $connection->executeStatement('DROP INDEX '.$connection->quoteIdentifier($index->getName()));
+            }
+        }
+        $connection->executeStatement('ALTER TABLE conciergerie ALTER code_synchro TYPE VARCHAR(5),
+            ALTER code_synchro SET NOT NULL, DROP plan, DROP commercial_state, DROP staff_limit, DROP monthly_cents,
+            DROP accepting_registrations, DROP billing_email, DROP commercial_notes, DROP started_on,
+            DROP trial_ends_on, DROP paid_through, DROP regularize_through');
         foreach (['appartement', 'location', 'location_service', 'service'] as $table) {
             $connection->executeStatement('ALTER TABLE '.$table.' DROP revision');
         }
-        foreach (['Version20261209110000', 'Version20261209113000'] as $version) {
+        foreach (['Version20261209110000', 'Version20261209113000', 'Version20261209140000', 'Version20261209143000', 'Version20261209150000', 'Version20261209152000'] as $version) {
             require_once dirname(__DIR__).'/migrations/'.$version.'.php';
             $class = 'DoctrineMigrations\\'.$version;
             $migration = new $class($connection, new \Psr\Log\NullLogger());
@@ -148,14 +164,15 @@ try {
     $foreignOwner = '/api/proprietaires/'.$ownerB->getId();
     $kernel->shutdown();
 
+    $mailLink = null;
     $checks = 0;
-    $request = static function (string $method, string $path, ?string $token, array $expected, array|object|null $payload = null, array $headers = []) use (&$checks, $postgres): array {
+    $request = static function (string $method, string $path, ?string $token, array $expected, array|object|null $payload = null, array $headers = []) use (&$checks, &$mailLink, $postgres, $testIp): array {
         $kernel = new Kernel('test', true);
         $kernel->boot();
         if ($postgres === null) {
             $kernel->getContainer()->get('doctrine')->getConnection()->executeStatement('PRAGMA foreign_keys = ON');
         }
-        $server = ['HTTP_ACCEPT' => 'application/json', ...$headers];
+        $server = ['HTTP_ACCEPT' => 'application/json', 'REMOTE_ADDR' => $testIp, ...$headers];
         if ($token !== null) {
             $server['HTTP_AUTHORIZATION'] = 'Bearer '.$token;
         }
@@ -168,6 +185,15 @@ try {
             $response = $kernel->handle($request);
             $data = json_decode((string) $response->getContent(), true) ?? [];
             $status = $response->getStatusCode();
+            $mailLink = null;
+            $debug = $kernel->getContainer()->get('test.service_container')->get('mailer.message_logger_listener');
+            foreach ($debug->getEvents()->getEvents() as $event) {
+                $message = $event->getMessage();
+                if ($message instanceof \Symfony\Component\Mime\Email
+                    && preg_match('~(/compte/action/[a-f0-9]{64})~', (string) $message->getTextBody(), $found)) {
+                    $mailLink = $found[1];
+                }
+            }
             if (!in_array($status, $expected, true)) {
                 throw new RuntimeException("$method $path returned $status. ".($data['detail'] ?? $data['message'] ?? ''));
             }
@@ -360,6 +386,14 @@ try {
         ...($revision === null ? [] : ['HTTP_X_BASE_REVISION' => (string) $revision]),
     ];
     $receipt = $request('POST', '/api/locations', $tokenA, [201], $booking, $key(1));
+    $overlap = $request('POST', '/api/locations', $staffToken, [409], $booking, $key(100));
+    $expect(($overlap['code'] ?? null) === 'rental_overlap', 'The offline client needs a specific conflict for a rejected booking.');
+    $expect($request('POST', '/api/locations', $staffToken, [409], $booking, $key(100)) === $overlap,
+        'A retransmission must preserve the overlap outcome.');
+    $repaired = array_replace($booking, ['dateDebut' => $start->modify('+12 hours')->format(DATE_ATOM),
+        'dateFin' => $start->modify('+15 hours')->format(DATE_ATOM)]);
+    $repairedReceipt = $request('POST', '/api/locations', $staffToken, [201], $repaired, $key(101));
+    $request('DELETE', '/api/locations/'.$repairedReceipt['id'], $staffToken, [204]);
     $expect($receipt === $request('POST', '/api/locations', $tokenA, [201], $booking, $key(1)),
         'A lost response must replay the original rental ID and revision.');
     $changedBooking = array_replace($booking, ['dateFin' => $start->modify('+2 hours')->format(DATE_ATOM)]);
@@ -467,12 +501,168 @@ try {
         $cancel = array_replace($complete, ['path' => $raceService.'/annuler', 'headers' => $key(53, $serviceRevision)]);
         $expect($race([$complete, $cancel]) === [200, 409], 'Concurrent service transitions must have exactly one winner.');
     }
+    $aptRevision = $request('GET', $aptPath, $tokenA, [200])['revision'];
+    $request('PATCH', $aptPath, $tokenA, [200], ['nom' => 'Appartement test à jour']);
+    $aptConflict = $request('PATCH', $aptPath, $staffToken, [409],
+        ['nom' => 'Nom proposé', 'codeCle' => 'fixture-code-should-not-be-shared'], $key(102, $aptRevision));
+    $rows = array_column($request('GET', '/api/offline-conflicts', $tokenA, [200])['items'], null, 'id');
+    $aptRow = $rows[$aptConflict['conflictId']];
+    $expect($aptRow['comparison']['proposed'] === ['nom' => 'Nom proposé']
+        && $aptRow['comparison']['server']['nom'] === 'Appartement test à jour',
+        'The apartment conflict must expose the intended label and omit access codes.');
+    $request('PATCH', $aptPath, $tokenA, [200], ['nom' => 'Nom corrigé'],
+        $key(103, $aptRow['serverRevision']) + ['HTTP_X_RESOLVE_CONFLICT' => (string) $aptConflict['conflictId']]);
+
+    $catalogPath = '/api/services/'.$unitCatalog;
+    $catalogRevision = $request('GET', $catalogPath, $staffToken, [200])['revision'];
+    $request('PATCH', $catalogPath, $staffToken, [200], ['tarif' => 1350]);
+    $catalogConflict = $request('PATCH', $catalogPath, $staffToken, [409], ['tarif' => 1400], $key(104, $catalogRevision));
+    $rows = array_column($request('GET', '/api/offline-conflicts', $staffToken, [200])['items'], null, 'id');
+    $catalogRow = $rows[$catalogConflict['conflictId']];
+    $expect($catalogRow['comparison']['proposed'] === ['tarif' => 1400] && $catalogRow['comparison']['server']['tarif'] === 1350,
+        'The catalog conflict must expose the price proposal and detection snapshot.');
+    $request('PATCH', $catalogPath, $staffToken, [200], ['tarif' => 1380],
+        $key(105, $catalogRow['serverRevision']) + ['HTTP_X_RESOLVE_CONFLICT' => (string) $catalogConflict['conflictId']]);
+
     $request('DELETE', $locationPath, $tokenB, [403, 404]);
     $request('DELETE', $locationPath, $tokenA, [204]);
     $request('GET', $servicePath, $tokenA, [404]);
     $request('DELETE', $aptPath, $tokenA, [204]);
     $request('GET', $aptPath, $tokenA, [404]);
+    $rows = array_column($request('GET', '/api/offline-conflicts', $staffToken, [200])['items'], null, 'id');
+    $expect($rows[$aptConflict['conflictId']] === [
+        'id' => $aptConflict['conflictId'], 'outcome' => 'target_unavailable', 'resolved' => true,
+    ], 'The author must see a redacted outcome when the former target no longer exists.');
+    $otherRows = array_column($request('GET', '/api/offline-conflicts', $tokenB, [200])['items'], null, 'id');
+    $expect(!isset($otherRows[$aptConflict['conflictId']]), 'Another agency must not see the redacted outcome.');
 
+    $cookies = [];
+    $browser = static function (string $method, string $path, int $expected, array $fields = []) use (&$cookies, &$checks, $testIp): string {
+        $kernel = new Kernel('test', true);
+        $kernel->boot();
+        try {
+            $response = $kernel->handle(Request::create($path, $method, $fields, $cookies, server: ['REMOTE_ADDR' => $testIp]));
+            foreach ($response->headers->getCookies() as $cookie) {
+                $cookies[$cookie->getName()] = $cookie->getValue();
+            }
+            if ($response->getStatusCode() !== $expected) {
+                $displayPath = preg_replace('~^(/compte/action/)[a-f0-9]{64}$~D', '$1[redacted]', $path);
+                throw new RuntimeException("$method $displayPath returned ".$response->getStatusCode().", expected $expected.");
+            }
+            ++$checks;
+            return (string) $response->getContent();
+        } finally {
+            $kernel->shutdown();
+        }
+    };
+    $csrf = static function (string $html, string $name = '_token'): string {
+        if (!preg_match('/name="'.preg_quote($name, '/').'" value="([^"]+)"/', $html, $match)) {
+            throw new RuntimeException('Form missing CSRF field.');
+        }
+
+        return html_entity_decode($match[1]);
+    };
+    $confirmLink = static function (?string $link, array $fields = []) use ($browser, $csrf): string {
+        if ($link === null) throw new RuntimeException('The mail transport did not capture an account link.');
+        $page = $browser('GET', $link, 200);
+
+        return $browser('POST', $link, 200, $fields + ['_token' => $csrf($page)]);
+    };
+
+    foreach (['/','/fonctionnalites','/application','/tarification','/informations/confidentialite'] as $page) {
+        $expect(str_contains($browser('GET', $page, 200), 'Concierway'), 'Public page missing the product name.');
+    }
+    $browser('GET', '/admin', 302);
+    $browser('POST', '/contact', 403, ['contact' => 'Fictif']);
+    $contact = $csrf($browser('GET', '/contact', 200));
+    $_ENV['MAILER_DSN'] = $_SERVER['MAILER_DSN'] = 'smtp://127.0.0.1:1';
+    $browser('POST', '/contact', 303, ['_token' => $contact, 'contact' => 'Contact Fictif',
+        'email' => 'site@example.test', 'agency' => 'Agence Démo', 'staff' => '5', 'apartments' => '20']);
+    $_ENV['MAILER_DSN'] = $_SERVER['MAILER_DSN'] = 'null://null';
+
+    $adminKernel = new Kernel('test', true);
+    $adminKernel->boot();
+    $adminEm = $adminKernel->getContainer()->get('doctrine')->getManager();
+    $adminEm->persist(new \App\Entity\PlatformAdmin('admin@example.test', password_hash('admin-fixture-password', PASSWORD_BCRYPT)));
+    $adminEm->flush();
+    $adminKernel->shutdown();
+    $loginPage = $browser('GET', '/admin/login', 200);
+    $browser('POST', '/admin/login', 302, ['_csrf_token' => $csrf($loginPage, '_csrf_token'),
+        '_username' => 'teststaff@example.test', '_password' => 'fixture-password']);
+    $browser('GET', '/admin', 302);
+    $loginPage = $browser('GET', '/admin/login', 200);
+    $browser('POST', '/admin/login', 302, ['_csrf_token' => $csrf($loginPage, '_csrf_token'),
+        '_username' => 'admin@example.test', '_password' => 'admin-fixture-password']);
+    $expect(str_contains($browser('GET', '/admin', 200), 'Tableau de bord'), 'Platform admin login did not start a session.');
+    $expect(str_contains($browser('GET', '/admin/requests', 200), 'Agence Démo'), 'The contact request was not persisted.');
+    $newAgency = $browser('GET', '/admin/agencies/new', 200);
+    $agencyFields = ['_token' => $csrf($newAgency), 'name' => 'Conciergerie Fictive', 'plan' => 'FOUNDER',
+        'state' => 'ACTIVE', 'code_mode' => 'manual', 'new_code' => 'FOUNDER-FIXTURE', 'registrations' => '1',
+        'monthly_cents' => '100', 'staff_limit' => '1', 'trial_end' => '2030-01-01'];
+    $browser('POST', '/admin/agencies/new', 303, $agencyFields);
+    $browser('POST', '/admin/agencies/new', 422, $agencyFields);
+    $expect(str_contains($browser('GET', '/admin', 200), 'Conciergerie Fictive'), 'Founder agency missing.');
+    $registration = ['email' => 'new.staff@example.test', 'password' => 'fixture-password',
+        'prenom' => 'Prénom', 'nom' => 'Fictif', 'telephone' => '0102030405', 'codeSynchro' => 'FOUNDER-FIXTURE'];
+    $request('POST', '/api/register', null, [201], $registration);
+    $verification = $mailLink;
+    $loginError = $request('POST', '/api/login_check', null, [401],
+        ['email' => $registration['email'], 'password' => $registration['password']]);
+    $expect(($loginError['message'] ?? null) === 'EMAIL_VERIFICATION_REQUIRED', 'Android must be able to identify pending verification.');
+    $nextRegistration = array_replace($registration, ['email' => 'overflow@example.test']);
+    $expect($request('POST', '/api/register', null, [409], $nextRegistration)['error'] === 'concierge_quota_reached',
+        'Unconfirmed signup must reserve the last place for 24 hours.');
+    $expiryKernel = new Kernel('test', true);
+    $expiryKernel->boot();
+    $expiryKernel->getContainer()->get('doctrine')->getConnection()->executeStatement(
+        'UPDATE account_ticket SET expires_at = ? WHERE digest = ?', ['2000-01-01 00:00:00', hash('sha256', basename($verification))]);
+    $expiryKernel->shutdown();
+    $expect(str_contains($browser('GET', $verification, 200), 'expiré'), 'Expired verification links must be refused.');
+    $generic = $request('POST', '/api/account-links/verify', null, [202], ['email' => 'absent@example.test']);
+    $expect($mailLink === null, 'Unknown addresses must not receive a verification email.');
+    $expect($request('POST', '/api/account-links/verify', null, [202], ['email' => $registration['email']]) === $generic,
+        'Resend responses must be indistinguishable.');
+    $verification = $mailLink;
+    $expect(str_contains($confirmLink($verification), 'L’opération a réussi'), 'The replacement verification link did not confirm the email.');
+    $expect(str_contains($browser('GET', $verification, 200), 'déjà été utilisé'), 'Confirmation link still active.');
+    $founderKernel = new Kernel('test', true);
+    $founderKernel->boot();
+    $founderEm = $founderKernel->getContainer()->get('doctrine')->getManager();
+    $founder = $founderEm->getRepository(Conciergerie::class)->findOneBy(['codeSynchro' => 'FOUNDER-FIXTURE']);
+    $expect($founder->monthlyCents === 0 && $founder->trialEndsOn === null, 'Founder terms must remain free and ongoing.');
+    $founderId = $founder->getId();
+    if ($postgres !== null) {
+        $founder->staffLimit = 2;
+        $founderEm->flush();
+        $signup = ['method' => 'POST', 'path' => '/api/register', 'token' => null, 'headers' => []];
+        $expect($race([
+            $signup + ['payload' => array_replace($registration, ['email' => 'race-a@example.test'])],
+            $signup + ['payload' => array_replace($registration, ['email' => 'race-b@example.test'])],
+        ]) === [201, 409], 'Two concurrent signups cannot take the last place.');
+    }
+    $founderKernel->shutdown();
+    $newStaffToken = $login($registration['email']);
+    $request('POST', '/api/account-links/reset', null, [202], ['email' => $registration['email']]);
+    $reset = $mailLink;
+    $expect(str_contains($confirmLink($reset, ['password' => 'fixture-reset-password', 'confirm' => 'fixture-reset-password']),
+        'L’opération a réussi'), 'The reset link did not change the password.');
+    $request('GET', '/api/me', $newStaffToken, [401]);
+    for ($i = 0; $i < 9; ++$i) {
+        $request('POST', '/api/account-links/reset', null, [202], ['email' => 'absent@example.test']);
+    }
+    $expect($request('POST', '/api/account-links/reset', null, [202], ['email' => $registration['email']]) === $generic
+        && $mailLink === null, 'An exhausted request limit must not send email or reveal the account.');
+    $staffSession = $request('POST', '/api/login_check', null, [200], ['email' => $registration['email'], 'password' => 'fixture-reset-password']);
+    $founderPage = '/admin/agencies/'.$founderId;
+    $founderForm = $csrf($browser('GET', $founderPage, 200));
+    $founderFields = array_replace($agencyFields, ['_token' => $founderForm, 'code_mode' => 'generate', 'state' => 'SUSPENDED']);
+    $browser('POST', $founderPage, 303, $founderFields);
+    $request('GET', '/api/me', $staffSession['token'], [401]);
+    $request('POST', '/api/token/refresh', null, [401], ['refreshToken' => $staffSession['refreshToken']]);
+    $request('POST', '/api/login_check', null, [401], ['email' => $registration['email'], 'password' => 'fixture-reset-password']);
+    $request('POST', '/api/register', null, [404], $nextRegistration);
+    $browser('POST', $founderPage, 303, array_replace($founderFields, ['state' => 'ACTIVE', 'code_mode' => 'keep']));
+    $request('POST', '/api/login_check', null, [200], ['email' => $registration['email'], 'password' => 'fixture-reset-password']);
     $profilePath = '/api/me/profile';
     $passwordPath = '/api/me/password';
     $request('PATCH', $profilePath, null, [401], ['nom' => 'Unauthenticated']);
@@ -495,16 +685,18 @@ try {
     $tokens = $request('POST', '/api/login_check', null, [200], [
         'email' => 'testa@example.test', 'password' => 'fixture-password',
     ]);
-    $updatedProfile = $request('PATCH', $profilePath, $tokenA, [200], [
+    $updatedProfile = $request('PATCH', $profilePath, $tokenA, [202], [
         'email' => 'owner-updated@example.test', 'currentPassword' => 'fixture-password',
     ]);
-    $expect($updatedProfile['email'] === 'owner-updated@example.test', 'Email update was not persisted.');
+    $expect($updatedProfile['email'] === 'testa@example.test', 'The existing verified address must stay active.');
+    $expect(str_contains($confirmLink($mailLink), 'L’opération a réussi'), 'The new address was not confirmed.');
     $request('POST', '/api/login_check', null, [401], [
         'email' => 'testa@example.test', 'password' => 'fixture-password',
     ]);
-    $request('PATCH', $profilePath, $tokenB, [200], [
+    $request('PATCH', $profilePath, $tokenB, [202], [
         'email' => 'testa@example.test', 'currentPassword' => 'fixture-password',
     ]);
+    $expect(str_contains($confirmLink($mailLink), 'L’opération a réussi'), 'The released email was not confirmed by its new owner.');
     $refreshed = $request('POST', '/api/token/refresh', null, [200], ['refreshToken' => $tokens['refreshToken']]);
     foreach ([$tokenA, $refreshed['token']] as $token) {
         $profile = $request('GET', '/api/me', $token, [200]);

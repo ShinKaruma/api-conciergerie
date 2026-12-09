@@ -40,7 +40,7 @@ final class AccountTokenSubscriber implements EventSubscriberInterface
         $id = $payload['id'] ?? null;
         $credentials = $payload['credentials'] ?? null;
         $user = is_int($id) && $id > 0 && is_string($credentials) ? $this->users->find($id) : null;
-        if ($user === null || !hash_equals($this->fingerprint($user), $credentials)) {
+        if ($user === null || !$user->emailVerified || $user->getConciergerie()?->commercialState === 'SUSPENDED' || !hash_equals($this->fingerprint($user), $credentials)) {
             $event->markAsInvalid();
         }
     }

@@ -14,7 +14,8 @@ foreach ($input['settings'] as $name => $value) {
 $kernel = new Kernel('test', true);
 $server = [
     'HTTP_ACCEPT' => 'application/json',
-    'HTTP_AUTHORIZATION' => 'Bearer '.$input['token'],
+    'REMOTE_ADDR' => $input['settings']['CONCIERGERIE_SMOKE_CLIENT_IP'],
+    ...($input['token'] === null ? [] : ['HTTP_AUTHORIZATION' => 'Bearer '.$input['token']]),
     'CONTENT_TYPE' => $input['method'] === 'PATCH' ? 'application/merge-patch+json' : 'application/json',
     ...$input['headers'],
 ];

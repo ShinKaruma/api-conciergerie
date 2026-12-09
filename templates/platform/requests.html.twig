@@ -1,0 +1,16 @@
+{% extends 'platform/layout.html.twig' %}
+{% block body %}
+<section class="page"><h1>Demandes d’accès</h1>
+{% for entry in requests %}
+<details><summary>{{ entry.agency }} · {{ entry.state }} · {{ entry.createdAt|date('d/m/Y') }}</summary>
+<p>{{ entry.contact }} · {{ entry.email }}<br>{{ entry.staffCount }} concierges et {{ entry.apartmentCount }} appartements</p>
+<p>{{ entry.message|nl2br }}</p>
+<form class="form-layout narrow" method="post" action="{{ path('platform_request_update',{id:entry.id}) }}">
+<input type="hidden" name="_token" value="{{ csrf_token('access:' ~ entry.id) }}">
+<label>État<select name="state">{% for state in states %}<option {{ state == entry.state ? 'selected' }}>{{ state }}</option>{% endfor %}</select></label>
+<label>Notes internes<textarea name="notes" rows="3" maxlength="4000">{{ entry.internalNotes }}</textarea></label>
+<button class="button" type="submit">Enregistrer la demande</button>
+</form></details>
+{% else %}<p>Aucune demande pour le moment.</p>{% endfor %}
+</section>
+{% endblock %}
