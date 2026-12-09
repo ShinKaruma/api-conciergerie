@@ -65,6 +65,16 @@ class Location
     #[Groups(['location:detail', 'location:list', 'location:write', 'appartement:detail', 'planning:read'])]
     private ?int $id = null;
 
+    #[ORM\Version]
+    #[ORM\Column(type: 'integer', options: ['default' => 1])]
+    #[Groups(['location:list', 'location:detail', 'appartement:detail'])]
+    private int $revision = 1;
+
+    public function getRevision(): int
+    {
+        return $this->revision;
+    }
+
     #[Groups(['location:detail', 'location:list', 'location:write', 'appartement:detail', 'planning:read', 'location:edit'])]
     #[ORM\Column(type: Types::DATETIME_MUTABLE)]
     private ?\DateTimeInterface $dateDebut = null;
