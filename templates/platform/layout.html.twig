@@ -1,0 +1,13 @@
+{% extends 'site/layout.html.twig' %}
+{% set noindex = true %}
+{% block title %}Administration · Concierway{% endblock %}
+{% block navigation %}
+<nav aria-label="Administration">
+  {% if is_granted('ROLE_PLATFORM_ADMIN') %}
+    <a href="{{ path('platform_dashboard') }}">Tableau de bord</a>
+    <a href="{{ path('platform_requests') }}">Demandes d’accès</a>
+    <form method="post" action="{{ path('platform_logout') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token('logout') }}"><button class="button" type="submit">Se déconnecter</button></form>
+  {% endif %}
+</nav>
+{% endblock %}
+{% block footer %}{% endblock %}

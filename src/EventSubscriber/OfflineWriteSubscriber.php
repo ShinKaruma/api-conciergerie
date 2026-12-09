@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\EventSubscriber;
 
 use App\Service\OfflineConflicts;
+use App\Service\RentalOverlap;
 use App\Entity\LocationService;
 use App\Entity\Service;
 use App\Entity\User;
@@ -18,6 +19,7 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\FinishRequestEvent;
+use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
@@ -39,6 +41,7 @@ final class OfflineWriteSubscriber implements EventSubscriberInterface
     {
         return [
             KernelEvents::REQUEST => ['begin', 6],
+            KernelEvents::EXCEPTION => ['classify', 100],
             KernelEvents::RESPONSE => ['finish', -128],
             KernelEvents::FINISH_REQUEST => ['cancel', -128],
         ];
@@ -95,7 +98,7 @@ final class OfflineWriteSubscriber implements EventSubscriberInterface
             );
             if ($inserted === 0) {
                 $receipt = $connection->fetchAssociative(
-                    'SELECT fingerprint, status_code, entity_id, revision, conflict_id FROM offline_receipt
+                    'SELECT fingerprint, status_code, entity_id, revision, conflict_id, outcome FROM offline_receipt
                     WHERE agency_id = ? AND actor_id = ? AND operation_id = ?',
                     $scope,
                 );
@@ -111,7 +114,7 @@ final class OfflineWriteSubscriber implements EventSubscriberInterface
                 }
                 $status = (int) $receipt['status_code'];
                 $event->setResponse($status >= 400
-                    ? self::error('operation_rejected', $status)
+                    ? self::error($receipt['outcome'] ?? 'operation_rejected', $status)
                     : self::receipt($status, (int) $receipt['entity_id'], (int) $receipt['revision'], true));
                 return;
             }
@@ -124,13 +127,13 @@ final class OfflineWriteSubscriber implements EventSubscriberInterface
             if ($entity === null || !$this->access->canAccess($user, $entity)
                 || (in_array($class, [Service::class, LocationService::class], true)
                     && $user->getTypeUser() !== 'CONCIERGE')) {
-                $this->reject($request, 404);
+                $this->reject($request, 404, 'target_unavailable');
                 $event->setResponse(self::error('target_unavailable', 404));
                 return;
             }
             $this->em->refresh($entity, LockMode::PESSIMISTIC_WRITE);
             if (!$this->access->canAccess($user, $entity)) {
-                $this->reject($request, 404);
+                $this->reject($request, 404, 'target_unavailable');
                 $event->setResponse(self::error('target_unavailable', 404));
                 return;
             }
@@ -167,6 +170,14 @@ final class OfflineWriteSubscriber implements EventSubscriberInterface
         }
     }
 
+    public function classify(ExceptionEvent $event): void
+    {
+        if ($event->isMainRequest() && $event->getThrowable() instanceof RentalOverlap
+            && $event->getRequest()->attributes->has(self::TRANSACTION)) {
+            $event->setResponse(self::error('rental_overlap', 409));
+        }
+    }
+
     public function finish(ResponseEvent $event): void
     {
         $request = $event->getRequest();
@@ -178,7 +189,9 @@ final class OfflineWriteSubscriber implements EventSubscriberInterface
         $response = $event->getResponse();
         if (!$response->isSuccessful()) {
             if (in_array($response->getStatusCode(), [400, 403, 404, 405, 409, 412, 415, 422], true)) {
-                $this->reject($request, $response->getStatusCode());
+                $data = json_decode((string) $response->getContent(), true);
+                $outcome = ($data['code'] ?? null) === 'rental_overlap' ? 'rental_overlap' : null;
+                $this->reject($request, $response->getStatusCode(), $outcome);
             } else {
                 $this->rollback($request);
             }
@@ -224,7 +237,7 @@ final class OfflineWriteSubscriber implements EventSubscriberInterface
         $this->rollback($event->getRequest());
     }
 
-    private function reject(Request $request, int $status): void
+    private function reject(Request $request, int $status, ?string $outcome = null): void
     {
         [$level, $scope] = $request->attributes->get(self::TRANSACTION);
         $connection = $this->em->getConnection();
@@ -233,8 +246,8 @@ final class OfflineWriteSubscriber implements EventSubscriberInterface
             $connection->rollBack();
         }
         $connection->executeStatement(
-            'UPDATE offline_receipt SET status_code = ? WHERE agency_id = ? AND actor_id = ? AND operation_id = ?',
-            [$status, ...$scope],
+            'UPDATE offline_receipt SET status_code = ?, outcome = ? WHERE agency_id = ? AND actor_id = ? AND operation_id = ?',
+            [$status, $outcome, ...$scope],
         );
         $connection->commit();
         $request->attributes->remove(self::TRANSACTION);

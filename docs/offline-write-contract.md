@@ -32,6 +32,11 @@ la réservation de clé et les effets métier. Pour un rejet définitif, le serv
 annule les effets avant de retenir la clé et le statut. Il n’enregistre pas le
 corps de la requête ni les données personnelles dans les reçus.
 
+Un chevauchement de location renvoie `409 rental_overlap`. Le résultat est
+rejoué à clé identique. Pour corriger une création, Android conserve les
+informations locales, soumet des dates corrigées avec une nouvelle clé et
+garde les opérations dépendantes liées à la création.
+
 Une clé réutilisée avec un corps, une route ou une révision différents produit
 409 `idempotency_key_reused`. Une révision obsolète produit
 409 `stale_revision` et, pour une nouvelle divergence, un `conflictId`.
@@ -53,9 +58,13 @@ Les erreurs temporaires permettent une retransmission à clé identique.
   résolution a modifié la ressource, `resolvedRevision` donne la base que
   peuvent utiliser ses opérations dépendantes.
 - La comparaison partagée contient les dates d’une location ou le statut
-  d’une prestation lorsque ces champs sont pertinents. Android garde aussi
+  d’une prestation lorsque ces champs sont pertinents. Elle inclut aussi le
+  nom et le stock de kits d’un appartement, ainsi que les champs administrables
+  du catalogue. Les valeurs sont des instantanés à la détection. Android relit
+  la ressource avant de soumettre une proposition corrigée. Android garde aussi
   sa copie initiale locale. Les codes d’accès et les données de locataire
-  sont exclus des comparaisons partagées.
+  sont exclus des comparaisons partagées. Si la ressource devient inaccessible,
+  seul l’auteur voit un résultat `target_unavailable` sans données métier.
 
 ## Vérification
 

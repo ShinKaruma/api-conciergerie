@@ -1,0 +1,41 @@
+{% extends 'platform/layout.html.twig' %}
+{% block body %}
+<section class="page">
+<h1>{{ agency.id ? agency.nom : 'Nouvelle conciergerie' }}</h1>
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+<form method="post" class="form-layout narrow">
+<input type="hidden" name="_token" value="{{ csrf_token('agency:' ~ (agency.id ?: 'new')) }}">
+<label>Nom<input name="name" maxlength="255" value="{{ agency.nom }}" required></label>
+<label>Email de facturation<input type="email" name="billing_email" maxlength="180" value="{{ agency.billingEmail }}"></label>
+<div class="field-pair">
+<label>Abonnement<select name="plan">{% for plan in plans %}<option {{ agency.plan == plan ? 'selected' }}>{{ plan }}</option>{% endfor %}</select></label>
+<label>État<select name="state">{% for state in states %}<option {{ agency.commercialState == state ? 'selected' }}>{{ state }}</option>{% endfor %}</select></label>
+<label>Quota de concierges<input type="number" min="0" name="staff_limit" value="{{ agency.staffLimit }}" placeholder="Sans limite"></label>
+<label>Tarif mensuel HT en centimes<input type="number" min="0" name="monthly_cents" value="{{ agency.monthlyCents }}"></label>
+<label>Début<input type="date" name="start" value="{{ agency.startedOn ? agency.startedOn|date('Y-m-d') }}"></label>
+<label>Fin de l’essai<input type="date" name="trial_end" value="{{ agency.trialEndsOn ? agency.trialEndsOn|date('Y-m-d') }}"></label>
+<label>Payé jusqu’au<input type="date" name="paid_through" value="{{ agency.paidThrough ? agency.paidThrough|date('Y-m-d') }}"></label>
+<label>Régularisation jusqu’au<input type="date" name="regularize_through" value="{{ agency.regularizeThrough ? agency.regularizeThrough|date('Y-m-d') }}"></label>
+</div>
+<label>Enregistrer un règlement en centimes<input type="number" min="0" name="received"></label>
+<label>Notes administratives<textarea name="notes" rows="3" maxlength="4000">{{ agency.commercialNotes }}</textarea></label>
+<p>Code actif <strong>{{ agency.codeSynchro ?? 'Aucun' }}</strong></p>
+<label>Action sur le code<select name="code_mode">
+<option value="keep">{{ agency.id ? 'Conserver' : 'Générer automatiquement' }}</option>
+{% if agency.id %}<option value="generate">Régénérer</option>{% endif %}
+<option value="manual">Saisir un code</option><option value="revoke">Révoquer le code</option>
+</select></label>
+<label>Nouveau code manuel<input name="new_code" maxlength="40" autocomplete="off"></label>
+<label class="check"><input type="checkbox" name="registrations" value="1" {{ agency.acceptingRegistrations ? 'checked' }}> Autoriser les inscriptions</label>
+<button class="button" type="submit">Enregistrer</button>
+</form>
+{% if agency.id %}
+<h2>Volumes et comptes associés</h2>
+<div class="stats">{% for label, amount in volumes %}<article><strong>{{ amount }}</strong><br>{{ label }}</article>{% endfor %}</div>
+<div class="table"><table><thead><tr><th>Nom</th><th>Email</th><th>Type</th><th>Vérification</th></tr></thead><tbody>
+{% for account in accounts %}<tr><td>{{ account.prenom }} {{ account.nom }}</td><td>{{ account.email }}</td><td>{{ account.typeUser }}</td><td>{{ account.emailVerified ? 'Vérifié' : 'En attente' }}</td></tr>
+{% else %}<tr><td colspan="4">Aucun compte</td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+</section>
+{% endblock %}

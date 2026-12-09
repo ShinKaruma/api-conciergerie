@@ -1,0 +1,16 @@
+{% extends 'platform/layout.html.twig' %}
+{% block body %}<section class="page">
+<h1>Tableau de bord</h1>
+<div class="stats">
+{% for label, amount in statistics %}<article><strong>{{ amount }}</strong><br>{{ label }}</article>{% endfor %}
+<article><strong>{{ (contractual / 100)|number_format(2, ',', ' ') }} € HT</strong><br>Revenu mensuel contractuel</article>
+<article><strong>{{ received is null ? '—' : (received / 100)|number_format(2, ',', ' ') ~ ' €' }}</strong><br>Encaissements saisis</article>
+</div>
+<h2 class="section">Conciergeries</h2>
+<a class="button" href="{{ path('platform_agency_new') }}">Créer une conciergerie</a>
+<div class="table"><table><thead><tr><th>Nom</th><th>Abonnement</th><th>État</th><th>Payé jusqu’au</th></tr></thead><tbody>
+{% for agency in agencies %}
+<tr><td><a href="{{ path('platform_agency',{id:agency.id}) }}">{{ agency.nom }}</a></td><td>{{ agency.plan }}</td><td>{{ agency.commercialState }}</td><td>{{ agency.paidThrough ? agency.paidThrough|date('d/m/Y') : '—' }}</td></tr>
+{% else %}<tr><td colspan="4">Aucune conciergerie</td></tr>{% endfor %}
+</tbody></table></div>
+</section>{% endblock %}

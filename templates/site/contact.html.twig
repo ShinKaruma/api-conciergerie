@@ -1,0 +1,22 @@
+{% extends 'site/layout.html.twig' %}
+{% block title %}Demander un accès · Concierway{% endblock %}
+{% block body %}
+<section class="page narrow"><h1>Demander un accès</h1>
+<p>Présentez votre conciergerie pour demander une démonstration ou échanger sur vos besoins.</p>
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+<form method="post" class="form-layout">
+<input type="hidden" name="_token" value="{{ csrf_token('access-request') }}">
+<div hidden><label>Site web<input name="website" value="" tabindex="-1" autocomplete="off"></label></div>
+<label>Nom et prénom<input name="contact" value="{{ values.contact|default('') }}" required maxlength="160" autocomplete="name"></label>
+<label>Adresse email professionnelle<input type="email" name="email" value="{{ values.email|default('') }}" required maxlength="180" autocomplete="email"></label>
+<label>Nom de la conciergerie<input name="agency" value="{{ values.agency|default('') }}" required maxlength="160" autocomplete="organization"></label>
+<div class="field-pair">
+<label>Nombre approximatif de concierges<input type="number" name="staff" value="{{ values.staff|default('') }}" required min="0" max="99999"></label>
+<label>Nombre approximatif d’appartements<input type="number" name="apartments" value="{{ values.apartments|default('') }}" required min="0" max="99999"></label>
+</div>
+<label>Message (facultatif)<textarea name="message" rows="5" maxlength="2000">{{ values.message|default('') }}</textarea></label>
+<p class="muted">Ces informations servent à traiter votre demande. Évitez les informations relatives à vos voyageurs. <a href="{{ path('site_legal',{topic:'donnees'}) }}">Traitement des données</a></p>
+<button class="button" type="submit">Envoyer la demande</button>
+</form>
+</section>
+{% endblock %}

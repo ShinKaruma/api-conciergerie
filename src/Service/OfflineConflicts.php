@@ -50,8 +50,17 @@ final class OfflineConflicts
         } elseif ($entity instanceof LocationService) {
             $fields = ['statut' => $entity->getStatut()->value];
             $patch = ['statut' => str_ends_with($request->getPathInfo(), '/realiser') ? 'REALISEE' : 'ANNULEE'];
+        } elseif ($entity instanceof Appartement) {
+            $fields = ['nom' => $entity->getNom(), 'nbKitDispo' => $entity->getNbKitDispo()];
+            $patch = self::selectValues($proposal, ['nom', 'nbKitDispo']);
+        } elseif ($entity instanceof Service) {
+            $fields = [
+                'nom' => $entity->getNom(), 'actif' => $entity->isActif(), 'tarif' => $entity->getTarif(),
+                'typeTarification' => $entity->getTypeTarification()->value,
+                'dureeEstimee' => $entity->getDureeEstimee(),
+            ];
+            $patch = self::selectValues($proposal, array_keys($fields));
         } else {
-            // Access codes and arbitrary user-supplied strings stay out of conflict records.
             $fields = [];
             $patch = [];
         }
@@ -74,12 +83,21 @@ final class OfflineConflicts
         );
         $visible = [];
         foreach ($rows as $row) {
-            if (!$this->canSee($user, $row)) continue;
+            if (!$this->canSee($user, $row)) {
+                if ((int) $row['actor_id'] === $user->getId()) {
+                    $visible[] = ['id' => (int) $row['id'], 'outcome' => 'target_unavailable', 'resolved' => true];
+                }
+                continue;
+            }
             $visible[] = [
                 'id' => (int) $row['id'], 'entityId' => (int) $row['entity_id'], 'resource' => $row['resource'],
                 'actorId' => (int) $row['actor_id'], 'baseRevision' => (int) $row['base_revision'],
-                'serverRevision' => (int) $row['server_revision'], 'createdAt' => $row['created_at'].'Z',
+                'serverRevision' => (int) $row['server_revision'],  'createdAt' => str_replace(' ', 'T', $row['created_at']).'Z',
                 'resolved' => $row['resolved_at'] !== null,
+                'action' => strtok($row['action'], ' '),
+                'resolvedAt' => $row['resolved_at'] === null ? null : str_replace(' ', 'T', $row['resolved_at']).'Z',
+                'outcome' => $row['resolved_at'] === null ? 'open'
+                    : ($row['resolved_revision'] === null ? 'server_kept' : 'proposal_applied'),
                 'resolvedRevision' => $row['resolved_revision'] === null ? null : (int) $row['resolved_revision'],
                 'comparison' => json_decode($row['comparison'], true, flags: JSON_THROW_ON_ERROR),
             ];
@@ -143,6 +161,20 @@ final class OfflineConflicts
             WHERE id = ? AND agency_id = ? AND resolved_at IS NULL',
             [self::now(), $user->getId(), $id, $user->getConciergerie()->getId()],
         ) === 1;
+    }
+
+    private static function selectValues(array $proposal, array $fields): array
+    {
+        $result = [];
+        foreach ($fields as $field) {
+            if (!array_key_exists($field, $proposal)) continue;
+            $value = $proposal[$field];
+            if ($value === null || is_bool($value) || is_int($value) || (is_string($value) && strlen($value) <= 255)) {
+                $result[$field] = $value;
+            }
+        }
+
+        return $result;
     }
 
     private static function action(Request $request): string
