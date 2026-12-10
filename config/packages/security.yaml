@@ -49,6 +49,9 @@ security:
                 success_handler: lexik_jwt_authentication.handler.authentication_success
                 failure_handler: lexik_jwt_authentication.handler.authentication_failure 
 
+        app_version:
+            pattern: ^/api/app/version$
+            security: false
         api:
             pattern: ^/api
             stateless: true

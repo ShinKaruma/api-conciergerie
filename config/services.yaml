@@ -14,6 +14,7 @@ parameters:
     env(API_LOGIN_PER_IP): '50'
     env(API_REFRESH_PER_SESSION): '10'
     env(API_REFRESH_PER_IP): '60'
+    env(CONCIERWAY_DOWNLOAD_DIRECTORY): '%kernel.project_dir%/var/downloads'
     env(CONCIERWAY_INDEXABLE): '0'
     env(CONCIERWAY_PUBLIC_HOST): ''
     env(CONCIERWAY_ADMIN_HOST): ''

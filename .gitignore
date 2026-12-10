@@ -6,6 +6,8 @@
 /.env.local.php
 /.env.*.local
 /docker/workshop/.env
+/docker/workshop/downloads/
+*.apk
 /config/secrets/prod/prod.decrypt.private.php
 /public/bundles/
 /var/
