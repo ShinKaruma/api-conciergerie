@@ -22,6 +22,10 @@ COPY --from=composer:2.10.3 /usr/bin/composer /usr/bin/composer
 
 WORKDIR /var/www/html
 
+# Keep compiled Symfony containers and Doctrine proxies with this container.
+# The shared var volume still holds cache pools, logs and rate-limit locks.
+ENV APP_BUILD_DIR=/var/lib/concierway/symfony
+
 # Installation des dépendances
 COPY composer.json composer.lock symfony.lock ./
 
@@ -36,8 +40,8 @@ COPY . .
 
 # Préparation des répertoires persistants
 RUN touch .env \
-    && mkdir -p var/cache var/log var/lock config/jwt \
-    && chown -R www-data:www-data var config/jwt
+    && mkdir -p var/cache var/log var/lock config/jwt "$APP_BUILD_DIR" \
+    && chown -R www-data:www-data var config/jwt "$APP_BUILD_DIR"
 
 # Configuration PHP de développement
 RUN mv "$PHP_INI_DIR/php.ini-development" "$PHP_INI_DIR/php.ini" \
@@ -52,7 +56,7 @@ RUN APP_ENV=prod APP_DEBUG=0 APP_SECRET=build-validation \
     DEFAULT_URI=http://localhost CORS_ALLOW_ORIGIN='^http://localhost$' \
     DATABASE_URL='postgresql://build@127.0.0.1:5432/build?serverVersion=16' \
     php bin/console --env=prod cache:warmup \
-    && rm -rf /var/www/html/var/cache/prod
+    && rm -rf "$APP_BUILD_DIR/prod" /var/www/html/var/cache/prod
 
 EXPOSE 9000
 

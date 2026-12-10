@@ -53,13 +53,19 @@ ci-dessous sur l’hôte autorisé. Conserver les volumes de données.
 docker compose --env-file docker/workshop/.env -f docker/workshop/compose.yaml build api gateway
 docker compose --env-file docker/workshop/.env -f docker/workshop/compose.yaml up -d api gateway
 docker compose --env-file docker/workshop/.env -f docker/workshop/compose.yaml exec -T gateway nginx -t
-docker compose --env-file docker/workshop/.env -f docker/workshop/compose.yaml exec -T --user www-data api php bin/console --env=prod cache:clear --no-warmup
+docker compose --env-file docker/workshop/.env -f docker/workshop/compose.yaml exec -T --user www-data api php bin/console debug:event-dispatcher kernel.request | grep ApiTrafficLimiter
 docker compose --env-file docker/workshop/.env -f docker/workshop/compose.yaml exec -T --user www-data api php bin/console --env=prod cache:warmup
 docker compose --env-file docker/workshop/.env -f docker/workshop/compose.yaml exec -T --user www-data api php bin/console --env=prod doctrine:schema:validate
 ```
 
 Utiliser `APP_ENV=prod` et `APP_DEBUG=0` pour la validation de la configuration
-de production. Aucune migration n’est ajoutée. Si `var/` contient encore
+de production. Le conteneur PHP compilé et les proxies Doctrine sont générés
+dans `APP_BUILD_DIR`, hors du volume `var/`. Une recréation de l’API repart
+avec le code de l’image. Les pools de cache, les journaux et les verrous
+restent dans le volume. La liste des listeners doit inclure
+`ApiTrafficLimiter::protectEntryPoints()` à la priorité 10 et
+`ApiTrafficLimiter::protectBusiness()` à la priorité 7.
+Aucune migration n’est ajoutée. Si `var/` contient encore
 des fichiers créés en root, demander à l’opérateur de remettre la propriété
 au compte de service dans le volume API, puis reprendre les commandes
 en `www-data`. La commande de réparation ponctuelle, à lancer par
