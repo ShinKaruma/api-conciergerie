@@ -9,7 +9,7 @@ use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity]
 #[ORM\Table(name: 'offline_receipt')]
-final class OfflineReceipt
+class OfflineReceipt
 {
     #[ORM\Id]
     #[ORM\Column]

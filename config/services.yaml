@@ -4,6 +4,16 @@
 # Put parameters here that don't need to change on each machine where the app is deployed
 # https://symfony.com/doc/current/best_practices.html#use-parameters-for-application-configuration
 parameters:
+    env(API_USER_BURST): '40'
+    env(API_USER_PER_SECOND): '10'
+    env(API_USER_REFILL_INTERVAL): '1 second'
+    env(API_AGENCY_BURST): '80'
+    env(API_AGENCY_PER_SECOND): '20'
+    env(API_AGENCY_REFILL_INTERVAL): '1 second'
+    env(API_LOGIN_ATTEMPTS): '5'
+    env(API_LOGIN_PER_IP): '50'
+    env(API_REFRESH_PER_SESSION): '10'
+    env(API_REFRESH_PER_IP): '60'
     env(CONCIERWAY_INDEXABLE): '0'
     env(CONCIERWAY_PUBLIC_HOST): ''
     env(CONCIERWAY_ADMIN_HOST): ''

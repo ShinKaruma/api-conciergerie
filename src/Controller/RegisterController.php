@@ -29,7 +29,12 @@ final class RegisterController
     {
         $data = json_decode($request->getContent(), true);
         $rate = $limiter->create('register:'.($request->getClientIp() ?? 'unknown'))->consume();
-        if (!$rate->isAccepted()) return new JsonResponse(['error' => 'try_later'], 429);
+        if (!$rate->isAccepted()) {
+            return new JsonResponse(['error' => 'try_later'], 429, [
+                'Retry-After' => (string) max(1, $rate->getRetryAfter()->getTimestamp() - time()),
+                'Cache-Control' => 'no-store',
+            ]);
+        }
         foreach (['email','password','nom','prenom','telephone','codeSynchro'] as $field) {
             if (!is_string($data[$field] ?? null) || trim($data[$field]) === '' || strlen($data[$field]) > 255) {
                 return new JsonResponse(['error' => 'invalid_registration'], 422);

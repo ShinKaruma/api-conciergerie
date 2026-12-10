@@ -7,7 +7,7 @@ namespace App\Entity;
 use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity]
-final class AccessRequest
+class AccessRequest
 {
     public const STATES = ['NEW', 'REVIEW', 'ACCEPTED', 'DECLINED', 'ARCHIVED'];
 

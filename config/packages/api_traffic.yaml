@@ -1,0 +1,42 @@
+framework:
+    cache:
+        pools:
+            cache.api_traffic:
+                adapter: cache.adapter.filesystem
+    rate_limiter:
+        api_user:
+            policy: token_bucket
+            limit: '%env(int:API_USER_BURST)%'
+            rate: { amount: '%env(int:API_USER_PER_SECOND)%', interval: '%env(API_USER_REFILL_INTERVAL)%' }
+            cache_pool: cache.api_traffic
+            lock_factory: lock.api_traffic.factory
+        api_agency:
+            policy: token_bucket
+            limit: '%env(int:API_AGENCY_BURST)%'
+            rate: { amount: '%env(int:API_AGENCY_PER_SECOND)%', interval: '%env(API_AGENCY_REFILL_INTERVAL)%' }
+            cache_pool: cache.api_traffic
+            lock_factory: lock.api_traffic.factory
+        api_login_pair:
+            policy: sliding_window
+            limit: '%env(int:API_LOGIN_ATTEMPTS)%'
+            interval: '15 minutes'
+            cache_pool: cache.api_traffic
+            lock_factory: lock.api_traffic.factory
+        api_login_ip:
+            policy: sliding_window
+            limit: '%env(int:API_LOGIN_PER_IP)%'
+            interval: '15 minutes'
+            cache_pool: cache.api_traffic
+            lock_factory: lock.api_traffic.factory
+        api_refresh_session:
+            policy: sliding_window
+            limit: '%env(int:API_REFRESH_PER_SESSION)%'
+            interval: '1 minute'
+            cache_pool: cache.api_traffic
+            lock_factory: lock.api_traffic.factory
+        api_refresh_ip:
+            policy: sliding_window
+            limit: '%env(int:API_REFRESH_PER_IP)%'
+            interval: '1 minute'
+            cache_pool: cache.api_traffic
+            lock_factory: lock.api_traffic.factory
