@@ -7,7 +7,7 @@ namespace App\Entity;
 use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity]
-final class CommercialEvent
+class CommercialEvent
 {
     #[ORM\Id]
     #[ORM\GeneratedValue]

@@ -7,7 +7,7 @@ namespace App\Entity;
 use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity]
-final class AccountTicket
+class AccountTicket
 {
     #[ORM\Id]
     #[ORM\Column(length: 64)]

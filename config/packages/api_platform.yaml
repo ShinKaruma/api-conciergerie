@@ -11,6 +11,8 @@ api_platform:
     # Assure-toi que 'circular_reference_handler' est bien configuré
     formats:
         json: ['application/json']
+    error_formats:
+        jsonproblem: ['application/problem+json', 'application/json']
     swagger:
         api_keys:
             JWT:

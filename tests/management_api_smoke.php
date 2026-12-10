@@ -45,6 +45,9 @@ try {
         'CONCIERWAY_CONTACT_TO' => 'contact@example.test',
         'CONCIERWAY_PUBLIC_URL' => 'http://localhost',
         'MAILER_DSN' => 'null://null',
+        // Keep the existing business scenarios independent of test execution speed.
+        'API_USER_BURST' => '500',
+        'API_AGENCY_BURST' => '500',
         'JWT_SECRET_KEY' => $directory.'/private.pem',
         'JWT_PUBLIC_KEY' => $directory.'/public.pem',
         'JWT_PASSPHRASE' => '',
@@ -61,6 +64,9 @@ try {
 
     $kernel = new Kernel('test', true);
     $kernel->boot();
+    $services = $kernel->getContainer()->get('test.service_container');
+    $services->get('cache.api_traffic')->clear();
+    $services->get('cache.rate_limiter')->clear();
     $em = $kernel->getContainer()->get('doctrine')->getManager();
     if ($postgres !== null && $em->getConnection()->createSchemaManager()->listTableNames() !== []) {
         throw new RuntimeException('Use an empty, disposable PostgreSQL test database.');
@@ -165,8 +171,9 @@ try {
     $kernel->shutdown();
 
     $mailLink = null;
+    $retryAfter = null;
     $checks = 0;
-    $request = static function (string $method, string $path, ?string $token, array $expected, array|object|null $payload = null, array $headers = []) use (&$checks, &$mailLink, $postgres, $testIp): array {
+    $request = static function (string $method, string $path, ?string $token, array $expected, array|object|null $payload = null, array $headers = []) use (&$checks, &$mailLink, &$retryAfter, $postgres, $testIp): array {
         $kernel = new Kernel('test', true);
         $kernel->boot();
         if ($postgres === null) {
@@ -185,6 +192,7 @@ try {
             $response = $kernel->handle($request);
             $data = json_decode((string) $response->getContent(), true) ?? [];
             $status = $response->getStatusCode();
+            $retryAfter = $response->headers->get('Retry-After');
             $mailLink = null;
             $debug = $kernel->getContainer()->get('test.service_container')->get('mailer.message_logger_listener');
             foreach ($debug->getEvents()->getEvents() as $event) {
@@ -194,11 +202,12 @@ try {
                     $mailLink = $found[1];
                 }
             }
+            $displayPath = explode('?', $path, 2)[0];
             if (!in_array($status, $expected, true)) {
-                throw new RuntimeException("$method $path returned $status. ".($data['detail'] ?? $data['message'] ?? ''));
+                throw new RuntimeException("$method $displayPath returned $status. ".($data['detail'] ?? $data['message'] ?? ''));
             }
             ++$checks;
-            echo "$method $path → $status\n";
+            echo "$method $displayPath → $status\n";
 
             return $data;
         } finally {
@@ -437,7 +446,7 @@ try {
     $expect($request('POST', $servicePath.'/realiser', $staffToken, [409], (object) [], $key(6, $actionRevision))['code'] === 'stale_revision',
         'A competing action must keep the original service transition.');
     if ($postgres !== null) {
-        $race = static function (array $operations) use ($settings, $directory): array {
+        $race = static function (array $operations) use (&$settings, $directory): array {
             $workers = [];
             foreach ($operations as $operation) {
                 $fixture = $directory.'/race-'.bin2hex(random_bytes(6));
@@ -602,7 +611,7 @@ try {
     $browser('POST', '/admin/agencies/new', 303, $agencyFields);
     $browser('POST', '/admin/agencies/new', 422, $agencyFields);
     $expect(str_contains($browser('GET', '/admin', 200), 'Conciergerie Fictive'), 'Founder agency missing.');
-    $registration = ['email' => 'new.staff@example.test', 'password' => 'fixture-password',
+    $registration = ['email' => 'new.staff+'.bin2hex(random_bytes(6)).'@example.test', 'password' => 'fixture-password',
         'prenom' => 'Prénom', 'nom' => 'Fictif', 'telephone' => '0102030405', 'codeSynchro' => 'FOUNDER-FIXTURE'];
     $request('POST', '/api/register', null, [201], $registration);
     $verification = $mailLink;
@@ -722,6 +731,68 @@ try {
     ]);
     $request('GET', '/api/me', $newTokens['token'], [200]);
     $request('GET', '/api/me', $tokenB, [200]);
+    $configureLimits = static function (array $vars) use (&$settings): void {
+        foreach ($vars as $name => $value) {
+            $settings[$name] = $_ENV[$name] = $_SERVER[$name] = $value;
+        }
+        $test = new Kernel('test', true);
+        $test->boot();
+        $test->getContainer()->get('test.service_container')->get('cache.api_traffic')->clear();
+        $test->shutdown();
+    };
+    $configureLimits(['API_USER_BURST' => '1', 'API_USER_PER_SECOND' => '1', 'API_USER_REFILL_INTERVAL' => '4 seconds']);
+    $request('GET', '/api/me', $newTokens['token'], [200]);
+    $refreshed = $request('POST', '/api/token/refresh', null, [200], ['refreshToken' => $newTokens['refreshToken']]);
+    $limited = $request('GET', '/api/me', $refreshed['token'], [429]);
+    $expect($limited === ['code' => 'rate_limited'] && ($retryAfter ?? 0) >= 1,
+        'A refreshed JWT must share the same user bucket and supply Retry-After.');
+    $request('GET', '/api/me', $staffToken, [200]);
+    usleep(4_100_000);
+    $request('GET', '/api/me', $refreshed['token'], [200]);
+
+    $configureLimits(['API_USER_BURST' => '40', 'API_AGENCY_BURST' => '2', 'API_AGENCY_PER_SECOND' => '1', 'API_AGENCY_REFILL_INTERVAL' => '5 seconds']);
+    $request('GET', '/api/me', $refreshed['token'], [200]);
+    $request('GET', '/api/me', $staffToken, [200]);
+    $blocked = $key(200);
+    $request('POST', '/api/appartements', $refreshed['token'], [429], $apartmentCreate + ['proprietaire' => $ownIri], $blocked);
+    $request('GET', '/api/me', $tokenB, [200]);
+    $verifyQuota = new Kernel('test', true);
+    $verifyQuota->boot();
+    $db = $verifyQuota->getContainer()->get('doctrine')->getConnection();
+    $expect((int) $db->fetchOne('SELECT COUNT(*) FROM offline_receipt WHERE operation_id = ?', [$blocked['HTTP_IDEMPOTENCY_KEY']]) === 0,
+        'The application limit must run before creating a receipt.');
+    $verifyQuota->shutdown();
+    if ($postgres !== null) {
+        $configureLimits(['API_AGENCY_REFILL_INTERVAL' => '1 minute']);
+        $probe = ['method' => 'GET', 'path' => '/api/me', 'token' => $staffToken, 'payload' => null, 'headers' => []];
+        $concurrent = $race(array_fill(0, 6, $probe));
+        $expect($concurrent === [200, 200, 429, 429, 429, 429],
+            'Separate PHP processes must share the same rate-limit store.');
+    }
+
+    $configureLimits(['API_LOGIN_ATTEMPTS' => '5', 'API_REFRESH_PER_SESSION' => '2']);
+    $credentials = ['email' => 'owner-updated@example.test', 'password' => 'invalid-password'];
+    for ($i = 0; $i < 5; ++$i) {
+        $request('POST', '/api/login_check', null, [401], $credentials, ['HTTP_X_FORWARDED_FOR' => '192.0.2.'.($i + 1)]);
+    }
+    $request('POST', '/api/login_check', null, [429], $credentials, ['HTTP_X_FORWARDED_FOR' => '192.0.2.250']);
+    $request('POST', '/api/login_check', null, [200],
+        ['email' => $credentials['email'], 'password' => 'changed-fixture-password'], ['REMOTE_ADDR' => '2001:db8:ffff::1']);
+    $refreshPayload = ['refreshToken' => $newTokens['refreshToken']];
+    $request('POST', '/api/token/refresh', null, [200], $refreshPayload);
+    $request('POST', '/api/token/refresh', null, [200], $refreshPayload);
+    $request('POST', '/api/token/refresh', null, [429], $refreshPayload);
+    $request('POST', '/api/token/refresh?'.http_build_query($refreshPayload), null, [429]);
+    $expect(($retryAfter ?? 0) >= 1, 'Refresh throttling must return actionable Retry-After.');
+
+    $otherIp = ['REMOTE_ADDR' => '2001:db8:ffff::2'];
+    for ($i = 0; $i < 12; ++$i) {
+        $request('POST', '/api/register', null, [422], [], $otherIp);
+    }
+    $limited = $request('POST', '/api/register', null, [429], [], $otherIp);
+    $expect($limited === ['error' => 'try_later'] && ($retryAfter ?? 0) >= 1,
+        'The existing registration quota must supply Retry-After without changing the response body.');
+
     echo "$checks checks passed on disposable ".($postgres === null ? 'SQLite' : 'PostgreSQL')." data.\n";
 } finally {
     foreach (glob($directory.'/*') ?: [] as $file) {

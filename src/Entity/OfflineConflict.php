@@ -10,7 +10,7 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity]
 #[ORM\Table(name: 'offline_conflict')]
 #[ORM\UniqueConstraint(name: 'offline_conflict_operation', columns: ['agency_id', 'actor_id', 'operation_id'])]
-final class OfflineConflict
+class OfflineConflict
 {
     #[ORM\Id]
     #[ORM\GeneratedValue]

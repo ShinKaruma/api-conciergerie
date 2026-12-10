@@ -56,8 +56,12 @@ final class AccountController extends AbstractController
             if (!$passwords->isPasswordValid($user, $data['currentPassword'] ?? '')) {
                 return $this->error('incorrect_password', 422);
             }
-            if (!$limiter->create('change-email:'.$user->getId())->consume()->isAccepted()) {
-                return $this->error('try_later', 429);
+            $rate = $limiter->create('change-email:'.$user->getId())->consume();
+            if (!$rate->isAccepted()) {
+                return $this->json(['error' => 'try_later'], 429, [
+                    'Retry-After' => (string) max(1, $rate->getRetryAfter()->getTimestamp() - time()),
+                    'Cache-Control' => 'no-store',
+                ]);
             }
             if ($accounts->findEmail($email) !== null) {
                 return $this->error('email_in_use', 409);
