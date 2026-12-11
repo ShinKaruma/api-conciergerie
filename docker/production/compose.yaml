@@ -1,0 +1,204 @@
+
+name: concierway-prod
+
+x-apk-distribution: &apk_distribution
+  type: bind
+  source: /opt/concierway/downloads
+  target: /srv/concierway-downloads
+  read_only: true
+
+services:
+
+  api:
+    build:
+      context: ../..
+      dockerfile: docker/production/Dockerfile
+
+    container_name: concierway-api
+    restart: unless-stopped
+    working_dir: /var/www/html
+
+    environment:
+      APP_ENV: prod
+      APP_DEBUG: "0"
+
+      APP_SECRET: ${APP_SECRET:?APP_SECRET required}
+      DEFAULT_URI: https://concierway.com
+
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL required}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+
+      JWT_SECRET_KEY: /var/www/html/config/jwt/private.pem
+      JWT_PUBLIC_KEY: /var/www/html/config/jwt/public.pem
+      JWT_PASSPHRASE: ${JWT_PASSPHRASE:?JWT_PASSPHRASE required}
+
+      CORS_ALLOW_ORIGIN: '^https://concierway\.com$$'
+
+      MAILER_DSN: ${MAILER_DSN:?MAILER_DSN required}
+      CONCIERWAY_PUBLIC_URL: ${CONCIERWAY_PUBLIC_URL:-https://concierway.com}
+      CONCIERWAY_MAIL_FROM: ${CONCIERWAY_MAIL_FROM:?CONCIERWAY_MAIL_FROM required}
+      CONCIERWAY_CONTACT_TO: ${CONCIERWAY_CONTACT_TO:?CONCIERWAY_CONTACT_TO required}
+      CONCIERWAY_INDEXABLE: ${CONCIERWAY_INDEXABLE:-0}
+      API_USER_BURST: ${API_USER_BURST:-40}
+      API_USER_PER_SECOND: ${API_USER_PER_SECOND:-10}
+      API_USER_REFILL_INTERVAL: "1 second"
+
+      API_AGENCY_BURST: ${API_AGENCY_BURST:-80}
+      API_AGENCY_PER_SECOND: ${API_AGENCY_PER_SECOND:-20}
+      API_AGENCY_REFILL_INTERVAL: "1 second"
+
+      API_LOGIN_ATTEMPTS: ${API_LOGIN_ATTEMPTS:-5}
+      API_LOGIN_PER_IP: ${API_LOGIN_PER_IP:-50}
+
+      API_REFRESH_PER_SESSION: ${API_REFRESH_PER_SESSION:-10}
+      API_REFRESH_PER_IP: ${API_REFRESH_PER_IP:-60}
+
+      CONCIERWAY_DOWNLOAD_DIRECTORY: /srv/concierway-downloads
+
+    volumes:
+      - api_var:/var/www/html/var
+      - jwt_keys:/var/www/html/config/jwt
+      - *apk_distribution
+
+    networks:
+      - frontend
+      - backend
+      - egress
+
+    depends_on:
+      database:
+        condition: service_healthy
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - 'exit(@fsockopen("127.0.0.1", 9000) ? 0 : 1);'
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+    mem_limit: 1536m
+    cpus: 1.5
+
+  gateway:
+    build:
+      context: ../..
+      dockerfile: docker/production/Dockerfile.nginx
+
+    container_name: concierway-gateway
+    restart: unless-stopped
+
+    environment:
+      CW_NGINX_IP_RATE: ${CW_NGINX_IP_RATE:-40}
+      CW_NGINX_IP_BURST: ${CW_NGINX_IP_BURST:-60}
+
+      CW_NGINX_GLOBAL_RATE: ${CW_NGINX_GLOBAL_RATE:-25}
+      CW_NGINX_GLOBAL_BURST: ${CW_NGINX_GLOBAL_BURST:-40}
+
+      CW_NGINX_TRUSTED_PROXY: 172.18.0.2/32
+
+      CW_NGINX_VERSION_RATE: ${CW_NGINX_VERSION_RATE:-60}
+      CW_NGINX_VERSION_BURST: ${CW_NGINX_VERSION_BURST:-5}
+
+      CW_NGINX_DOWNLOAD_RATE: ${CW_NGINX_DOWNLOAD_RATE:-30}
+      CW_NGINX_DOWNLOAD_BURST: ${CW_NGINX_DOWNLOAD_BURST:-6}
+
+      CW_NGINX_DOWNLOAD_CONNECTIONS: 2
+      CW_NGINX_DOWNLOAD_GLOBAL_CONNECTIONS: 10
+      CW_NGINX_DOWNLOAD_BANDWIDTH: 2m
+
+    volumes:
+      - *apk_distribution
+
+    networks:
+      - frontend
+      - ingress
+
+    depends_on:
+      api:
+        condition: service_healthy
+
+    security_opt:
+      - no-new-privileges:true
+
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+    mem_limit: 128m
+    cpus: 0.25
+
+  database:
+    image: postgres:16-alpine
+
+    container_name: concierway-database
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-concierway}
+      POSTGRES_USER: ${POSTGRES_USER:-concierway}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}
+
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=512MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=30
+      - -c
+      - timezone=UTC
+
+    volumes:
+      - database_data:/var/lib/postgresql/data
+
+    networks:
+      - backend
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+    mem_limit: 768m
+    cpus: 1.0
+
+networks:
+
+  frontend:
+    internal: true
+
+  backend:
+    internal: true
+
+  egress:
+    driver: bridge
+
+  ingress:
+    external: true
+    name: concierway-ingress
+
+volumes:
+  database_data:
+  api_var:
+  jwt_keys:
