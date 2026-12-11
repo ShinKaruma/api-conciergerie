@@ -16,5 +16,8 @@ class PlanningEventDto{
     #[Groups(['planning:read'])]
     public Location $location;
 
+    #[Groups(['planning:read'])]
+    public int $nombreServicesPrevus = 0;
+
     
 }

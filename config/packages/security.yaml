@@ -4,17 +4,44 @@ security:
         Symfony\Component\Security\Core\User\PasswordAuthenticatedUserInterface: 'auto'
     # https://symfony.com/doc/current/security.html#loading-the-user-the-user-provider
     providers:
+        platform_admin:
+            entity:
+                class: App\Entity\PlatformAdmin
+                property: email
         # used to reload user from session & other features (e.g. switch_user)
         app_user_provider:
             entity:
                 class: App\Entity\User
                 property: email
+        account_id_provider:
+            entity:
+                class: App\Entity\User
+                property: id
+        account_refresh_provider:
+            id: App\Security\AccountRefreshUserProvider
         # used to reload user from session & other features (e.g. switch_user)
         # used to reload user from session & other features (e.g. switch_user)
-    firewalls:     
+    firewalls:
+        platform:
+            pattern: ^/admin(?:/|$)
+            provider: platform_admin
+            login_throttling:
+                max_attempts: 5
+                interval: '15 minutes'
+            form_login:
+                login_path: platform_login
+                check_path: platform_login
+                default_target_path: platform_dashboard
+                enable_csrf: true
+            logout:
+                path: platform_logout
+                target: platform_login
+                enable_csrf: true
         login:
             pattern: ^/api/login
             stateless: true
+            provider: app_user_provider
+            user_checker: App\Security\BusinessAccountChecker
             json_login:
                 check_path: /api/login_check
                 username_path: email
@@ -22,16 +49,20 @@ security:
                 success_handler: lexik_jwt_authentication.handler.authentication_success
                 failure_handler: lexik_jwt_authentication.handler.authentication_failure 
 
+        app_version:
+            pattern: ^/api/app/version$
+            security: false
         api:
             pattern: ^/api
             stateless: true
             entry_point: jwt
-            provider: app_user_provider
+            provider: account_id_provider
             
 
             jwt: ~
             refresh_jwt:
                 check_path: /api/token/refresh
+                provider: account_refresh_provider
                 
 
        
@@ -39,8 +70,11 @@ security:
 
 
     access_control:
+            - { path: ^/admin/login$, roles: PUBLIC_ACCESS }
+            - { path: ^/admin(?:/|$), roles: ROLE_PLATFORM_ADMIN }
             - { path: ^/api/auth, roles: PUBLIC_ACCESS }
-            - { path: ^/api/register, roles: PUBLIC_ACCESS }
+            - { path: ^/api/register$, roles: PUBLIC_ACCESS }
+            - { path: ^/api/account-links/(verify|reset)$, roles: PUBLIC_ACCESS }
             - { path: ^/api/token/refresh, roles: PUBLIC_ACCESS }
             - { path: ^/api, roles: IS_AUTHENTICATED_FULLY }
 

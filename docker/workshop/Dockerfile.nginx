@@ -7,4 +7,17 @@ WORKDIR /var/www/html
 COPY public/ /var/www/html/public/
 
 # Configuration du reverse proxy
-COPY docker/workshop/nginx.conf /etc/nginx/conf.d/default.conf
+ENV NGINX_ENVSUBST_FILTER="^CW_" \
+    CW_NGINX_IP_RATE=40 \
+    CW_NGINX_IP_BURST=60 \
+    CW_NGINX_GLOBAL_RATE=25 \
+    CW_NGINX_GLOBAL_BURST=40 \
+    CW_NGINX_TRUSTED_PROXY=192.0.2.0/32 \
+    CW_NGINX_VERSION_RATE=60 \
+    CW_NGINX_VERSION_BURST=5 \
+    CW_NGINX_DOWNLOAD_RATE=30 \
+    CW_NGINX_DOWNLOAD_BURST=6 \
+    CW_NGINX_DOWNLOAD_CONNECTIONS=2 \
+    CW_NGINX_DOWNLOAD_BANDWIDTH=2m
+
+COPY docker/workshop/nginx.conf /etc/nginx/templates/default.conf.template

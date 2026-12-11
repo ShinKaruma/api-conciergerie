@@ -15,11 +15,18 @@ use ApiPlatform\Metadata\ApiProperty;
 use ApiPlatform\Metadata\Get;
 use ApiPlatform\Doctrine\Orm\Filter\ExactFilter;
 use ApiPlatform\Metadata\Post;
+use ApiPlatform\Metadata\Delete;
+use ApiPlatform\Metadata\Patch;
+use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
+use Symfony\Component\Validator\Constraints as Assert;
 
 #[ORM\Entity(repositoryClass: AppartementRepository::class)]
 #[ApiResource(
     operations: [
-        new Get(normalizationContext: ['groups' => ['appartement:detail', 'user:me']]),
+        new Get(normalizationContext: [
+                'groups' => ['appartement:detail'],
+                'enable_max_depth' => true
+            ]),
         new GetCollection(
             normalizationContext: ['groups' => ['appartement:list']],
             parameters: [
@@ -33,7 +40,25 @@ use ApiPlatform\Metadata\Post;
                 ),
             ]
         ),
-        new Post()
+        new Post(
+            security: "is_granted('ROLE_USER') and user.getTypeUser() in ['CONCIERGE', 'PROPRIETAIRE']",
+            securityPostDenormalize: "object.getProprietaire() == null or is_granted('DATA_ACCESS', object.getProprietaire())",
+            normalizationContext: ['groups' => ['appartement:detail'], 'enable_max_depth' => true],
+            denormalizationContext: ['groups' => ['appartement:write'], 'allow_extra_attributes' => false],
+            validationContext: ['groups' => ['appartement:edit', 'appartement:create']],
+        ),
+        new Patch(
+            inputFormats: ['json' => ['application/merge-patch+json']],
+            normalizationContext: ['groups' => ['appartement:detail'], 'enable_max_depth' => true],
+            denormalizationContext: ['groups' => ['appartement:write'], 'allow_extra_attributes' => false],
+            validationContext: ['groups' => ['appartement:edit']],
+            security: "is_granted('DATA_ACCESS', object)",
+            securityPostDenormalize: "is_granted('DATA_ACCESS', object.getProprietaire())",
+        ),
+        new Delete(
+            security: "is_granted('DATA_ACCESS', object)",
+            exceptionToStatus: [ForeignKeyConstraintViolationException::class => 409],
+        ),
     ],
     denormalizationContext: ['groups' => ['appartement:write']],
 )]
@@ -45,33 +70,57 @@ class Appartement
     #[Groups(['appartement:detail', 'appartement:list', 'location:detail', 'location:list', 'planning:read'])]
     private ?int $id = null;
 
+    #[ORM\Version]
+    #[ORM\Column(type: 'integer', options: ['default' => 1])]
+    #[Groups(['appartement:list', 'appartement:detail'])]
+    private int $revision = 1;
+
+    public function getRevision(): int
+    {
+        return $this->revision;
+    }
+
     #[ORM\Column(length: 255)]
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list', 'location:detail', 'location:list', 'planning:read'])]
+    #[Assert\NotBlank(normalizer: 'trim', groups: ['appartement:edit'])]
+    #[Assert\Length(max: 255, groups: ['appartement:edit'])]
     private ?string $nom = null;
 
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list', 'location:detail', 'location:list', 'planning:read'])]
     #[ORM\Column(length: 255)]
+    #[Assert\NotBlank(normalizer: 'trim', groups: ['appartement:edit'])]
+    #[Assert\Length(max: 255, groups: ['appartement:edit'])]
     private ?string $lieu = null;
 
     #[Groups(['appartement:write','appartement:detail', 'appartement:list', 'location:detail', 'location:list', 'planning:read'])]
     #[ORM\Column]
+    #[Assert\NotBlank(normalizer: 'trim', groups: ['appartement:edit'])]
+    #[Assert\Length(max: 255, groups: ['appartement:edit'])]
     private ?string $numero = null;
 
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list', 'location:detail'])]
     #[ORM\Column]
-    private ?string $codeCle = null;
+    #[Assert\NotNull(groups: ['appartement:create'])]
+    #[Assert\Length(max: 255, groups: ['appartement:edit'])]
+    private ?string $codeCle = '';
 
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list', 'location:detail'])]
     #[ORM\Column]
-    private ?string $codePorte = null;
+    #[Assert\NotNull(groups: ['appartement:create'])]
+    #[Assert\Length(max: 255, groups: ['appartement:edit'])]
+    private ?string $codePorte = '';
 
     #[ORM\Column]
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list'])]
+    #[Assert\NotNull(groups: ['appartement:create'])]
+    #[Assert\Range(min: 0, max: 2147483647, groups: ['appartement:edit'])]
     private ?int $nbKitDispo = 0;
 
     // Relation propre avec propriété lisible
     #[ORM\ManyToOne(inversedBy: 'appartements')]
     #[ORM\JoinColumn(name: 'id_proprietaire', nullable: false)]
+    #[ApiProperty(writableLink: false)]
+    #[Assert\NotNull(groups: ['appartement:create'])]
     #[Groups(['appartement:write', 'appartement:detail', 'appartement:list', 'location:detail'])]
     private ?Proprietaire $proprietaire = null;
 

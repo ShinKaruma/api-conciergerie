@@ -1,0 +1,4 @@
+framework:
+    lock:
+        default: 'flock'
+        api_traffic: 'flock://%kernel.project_dir%/var/lock'

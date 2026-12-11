@@ -2,53 +2,82 @@
 
 namespace App\Repository;
 
+use App\Entity\Appartement;
 use App\Entity\Location;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 use App\Entity\User;  
 use DateTime;
+use App\Security\DataAccessService;
+use ApiPlatform\Doctrine\Orm\Util\QueryNameGenerator;
 
 /**
  * @extends ServiceEntityRepository<Location>
  */
 class LocationRepository extends ServiceEntityRepository
 {
-    public function __construct(ManagerRegistry $registry)
-    {
+    public function __construct(
+    ManagerRegistry $registry,
+    private readonly DataAccessService $dataAccess
+    ) {
         parent::__construct($registry, Location::class);
     }
 
     public function findUpcomingForConciergerie(User $user): array
     {
-        return $this->createQueryBuilder('l')
-            ->join('l.appartement', 'a')
-            ->join('a.proprietaire', 'p')
-            ->join('p.user', 'u')
-            ->join('u.conciergerie', 'c')
-            ->andWhere('c = :conciergerie')
+        $qb = $this->createQueryBuilder('l');
+
+        $this->dataAccess->restrictQuery(
+            $qb,
+            new QueryNameGenerator(),
+            Location::class,
+            $user
+        );
+
+        return $qb
             ->andWhere('l.dateFin >= :today')
-            ->setParameter('conciergerie', $user->getConciergerie())
-            ->setParameter('today', new \DateTimeImmutable('today'))
+            ->setParameter(
+                'today',
+                new \DateTimeImmutable('today')
+            )
             ->orderBy('l.dateDebut', 'ASC')
             ->getQuery()
             ->getResult();
     }
 
-    public function findBetweenForConciergerie(
-    User $user,
-    DateTime $from,
-    DateTime $to
-    ): array {
+    public function overlaps(Appartement $apartment, \DateTimeInterface $start, \DateTimeInterface $end, ?int $excluding): bool
+    {
+        $query = $this->createQueryBuilder('l')
+            ->select('l.id')
+            ->where('l.appartement = :apartment AND l.dateDebut < :end AND l.dateFin > :start')
+            ->setParameter('apartment', $apartment)
+            ->setParameter('end', $end)
+            ->setParameter('start', $start)
+            ->setMaxResults(1);
+        if ($excluding !== null) {
+            $query->andWhere('l.id <> :excluded')->setParameter('excluded', $excluding);
+        }
 
-        return $this->createQueryBuilder('l')
-            ->join('l.appartement', 'a')
-            ->join('a.proprietaire', 'p')
-            ->join('p.user', 'u')
-            ->join('u.conciergerie', 'c')
-            ->andWhere('c = :conciergerie')
+        return $query->getQuery()->getOneOrNullResult() !== null;
+    }
+
+    public function findBetweenForConciergerie(
+        User $user,
+        DateTime $from,
+        DateTime $to
+    ): array {
+        $qb = $this->createQueryBuilder('l');
+
+        $this->dataAccess->restrictQuery(
+            $qb,
+            new QueryNameGenerator(),
+            Location::class,
+            $user
+        );
+
+        return $qb
             ->andWhere('l.dateDebut <= :to')
             ->andWhere('l.dateFin >= :from')
-            ->setParameter('conciergerie', $user->getConciergerie())
             ->setParameter('from', $from)
             ->setParameter('to', $to)
             ->getQuery()

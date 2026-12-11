@@ -1,0 +1,11 @@
+{% extends 'site/layout.html.twig' %}
+{% block title %}Application Android · Concierway{% endblock %}
+{% block body %}
+<section class="page"><h1>L’application Android</h1>
+<p><a class="button" href="{{ path('site_download') }}">Télécharger pour Android</a></p>
+<div class="gallery">
+{% for slug, label in screens %}
+  <figure><img class="screen" src="{{ asset('web/screens/' ~ slug ~ '.png') }}" alt="Écran Android de démonstration · {{ label }}" width="1080" height="2400" loading="lazy"><figcaption>{{ label }}</figcaption></figure>
+{% endfor %}
+</div></section>
+{% endblock %}

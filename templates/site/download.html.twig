@@ -1,0 +1,32 @@
+{% extends 'site/layout.html.twig' %}
+{% block title %}Télécharger Concierway pour Android{% endblock %}
+{% block body %}
+<section class="page narrow">
+  <h1>Télécharger Concierway pour Android</h1>
+  {% if release %}
+    <div class="panel download-panel">
+      <dl class="download-details">
+        <div><dt>Version</dt><dd>{{ release.versionName }}</dd></div>
+        <div><dt>Taille</dt><dd>{{ (release.sizeBytes / 1000000)|number_format(2, ',', ' ') }} Mo</dd></div>
+        <div><dt>Android minimum</dt><dd>{% if release.minSdk == 26 %}Android 8.0 (API 26){% else %}Android API {{ release.minSdk }}{% endif %}</dd></div>
+        <div><dt>Publication</dt><dd><time datetime="{{ release.releasedAt }}">{{ release.releasedAt|date('d/m/Y', 'UTC') }}</time></dd></div>
+      </dl>
+      <p id="download-countdown" hidden>Téléchargement automatique dans <strong id="download-seconds">5</strong> s.</p>
+      <a class="button" id="android-download" href="{{ release.downloadUrl }}" download>Télécharger maintenant</a>
+      <p class="muted download-status" id="download-status" role="status"></p>
+    </div>
+    <script src="{{ asset('web/android-download.js') }}" defer></script>
+    <div class="section">
+      <h2>Installer sur Android</h2>
+      <ol>
+        <li>Ouvrez le fichier APK depuis les téléchargements de votre navigateur.</li>
+        <li>Si Android vous le demande, autorisez l’installation depuis ce navigateur ou ce gestionnaire de fichiers.</li>
+        <li>Appuyez sur « Installer ». Vous pouvez retirer cette autorisation après l’installation.</li>
+      </ol>
+      <p>Téléchargez Concierway uniquement depuis son site officiel.</p>
+    </div>
+  {% else %}
+    <p class="lead">Aucune version stable de l’application Android n’est disponible pour le moment.</p>
+  {% endif %}
+</section>
+{% endblock %}

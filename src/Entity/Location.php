@@ -18,6 +18,12 @@ use ApiPlatform\Metadata\ApiProperty;
 use ApiPlatform\Metadata\Get;
 use ApiPlatform\Doctrine\Orm\Filter\ExactFilter;
 use ApiPlatform\Metadata\Post;
+use ApiPlatform\Metadata\Delete;
+use ApiPlatform\Metadata\Patch;
+use App\Dto\CreateLocationInput;
+use App\State\CreateLocationProcessor;
+use App\State\UpdateLocationDatesProcessor;
+use Symfony\Component\Validator\Constraints as Assert;
 
 #[ORM\Entity(repositoryClass: LocationRepository::class)]
 #[ApiResource(
@@ -32,7 +38,22 @@ use ApiPlatform\Metadata\Post;
                 ),
             ]
         ),
-        new Post()
+        new Post(
+            security: "is_granted('ROLE_USER') and user.getTypeUser() in ['CONCIERGE', 'PROPRIETAIRE']",
+            input: CreateLocationInput::class,
+            processor: CreateLocationProcessor::class,
+            normalizationContext: ['groups' => ['location:detail']],
+            denormalizationContext: ['allow_extra_attributes' => false],
+        ),
+        new Patch(
+            inputFormats: ['json' => ['application/merge-patch+json']],
+            normalizationContext: ['groups' => ['location:detail']],
+            denormalizationContext: ['groups' => ['location:edit'], 'allow_extra_attributes' => false],
+            validationContext: ['groups' => ['location:edit']],
+            security: "is_granted('DATA_ACCESS', object)",
+            processor: UpdateLocationDatesProcessor::class,
+        ),
+        new Delete(security: "is_granted('DATA_ACCESS', object)"),
     ],
     denormalizationContext: ['groups' => ['location:write']],
 )]
@@ -44,12 +65,23 @@ class Location
     #[Groups(['location:detail', 'location:list', 'location:write', 'appartement:detail', 'planning:read'])]
     private ?int $id = null;
 
-    #[Groups(['location:detail', 'location:list', 'location:write', 'appartement:detail', 'planning:read'])]
+    #[ORM\Version]
+    #[ORM\Column(type: 'integer', options: ['default' => 1])]
+    #[Groups(['location:list', 'location:detail', 'appartement:detail'])]
+    private int $revision = 1;
+
+    public function getRevision(): int
+    {
+        return $this->revision;
+    }
+
+    #[Groups(['location:detail', 'location:list', 'location:write', 'appartement:detail', 'planning:read', 'location:edit'])]
     #[ORM\Column(type: Types::DATETIME_MUTABLE)]
     private ?\DateTimeInterface $dateDebut = null;
 
     #[ORM\Column(type: Types::DATETIME_MUTABLE)]
-    #[Groups(['location:detail', 'location:list', 'location:write', 'appartement:detail', 'planning:read'])]
+    #[Groups(['location:detail', 'location:list', 'location:write', 'appartement:detail', 'planning:read', 'location:edit'])]
+    #[Assert\GreaterThanOrEqual(propertyPath: 'dateDebut', groups: ['location:edit'])]
     private ?\DateTimeInterface $dateFin = null;
 
     #[ORM\ManyToOne(inversedBy: 'locations')]
@@ -64,6 +96,7 @@ class Location
      * @var Collection<int, LocationService>
      */
     #[ORM\OneToMany(targetEntity: LocationService::class, mappedBy: 'location', orphanRemoval: true)]
+    #[Groups(['location:detail'])]
     private Collection $services;
 
     public function __construct()

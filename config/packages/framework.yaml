@@ -3,7 +3,20 @@ framework:
     secret: '%env(APP_SECRET)%'
 
     # Note that the session will be started ONLY if you read or write from it.
-    session: true
+    csrf_protection: true
+    session:
+        cookie_secure: auto
+        cookie_httponly: true
+        cookie_samesite: lax
+    rate_limiter:
+        public_contact:
+            policy: sliding_window
+            limit: 6
+            interval: '1 hour'
+        public_account:
+            policy: sliding_window
+            limit: 12
+            interval: '15 minutes'
 
     #esi: true
     #fragments: true

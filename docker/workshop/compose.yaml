@@ -1,3 +1,8 @@
+x-apk-distribution: &apk_distribution
+  type: bind
+  source: ${CONCIERWAY_DISTRIBUTION_HOST_DIR:-./downloads}
+  target: /srv/concierway-downloads
+  read_only: true
 
 services:
   api:
@@ -8,8 +13,19 @@ services:
     restart: unless-stopped
     working_dir: /var/www/html
     environment:
-      APP_ENV: dev
-      APP_DEBUG: "1"
+      APP_ENV: ${APP_ENV:-dev}
+      APP_DEBUG: "${APP_DEBUG:-1}"
+      API_USER_BURST: ${API_USER_BURST:-40}
+      API_USER_PER_SECOND: ${API_USER_PER_SECOND:-10}
+      API_USER_REFILL_INTERVAL: "${API_USER_REFILL_INTERVAL:-1 second}"
+      API_AGENCY_BURST: ${API_AGENCY_BURST:-80}
+      API_AGENCY_PER_SECOND: ${API_AGENCY_PER_SECOND:-20}
+      API_AGENCY_REFILL_INTERVAL: "${API_AGENCY_REFILL_INTERVAL:-1 second}"
+      API_LOGIN_ATTEMPTS: ${API_LOGIN_ATTEMPTS:-5}
+      API_LOGIN_PER_IP: ${API_LOGIN_PER_IP:-50}
+      API_REFRESH_PER_SESSION: ${API_REFRESH_PER_SESSION:-10}
+      API_REFRESH_PER_IP: ${API_REFRESH_PER_IP:-60}
+      CONCIERWAY_DOWNLOAD_DIRECTORY: /srv/concierway-downloads
       APP_SECRET: ${APP_SECRET}
       DEFAULT_URI: ${DEFAULT_URI}
       DATABASE_URL: ${DATABASE_URL}
@@ -20,6 +36,7 @@ services:
     volumes:
       - api_var:/var/www/html/var
       - jwt_keys:/var/www/html/config/jwt
+      - *apk_distribution
     networks:
       - frontend
       - backend
@@ -34,11 +51,26 @@ services:
       context: ../..
       dockerfile: docker/workshop/Dockerfile.nginx
     container_name: workshop-gateway
+    environment:
+      CW_NGINX_IP_RATE: ${CW_NGINX_IP_RATE:-40}
+      CW_NGINX_IP_BURST: ${CW_NGINX_IP_BURST:-60}
+      CW_NGINX_GLOBAL_RATE: ${CW_NGINX_GLOBAL_RATE:-25}
+      CW_NGINX_GLOBAL_BURST: ${CW_NGINX_GLOBAL_BURST:-40}
+      CW_NGINX_TRUSTED_PROXY: ${CW_NGINX_TRUSTED_PROXY:-192.0.2.0/32}
+      CW_NGINX_VERSION_RATE: ${CW_NGINX_VERSION_RATE:-60}
+      CW_NGINX_VERSION_BURST: ${CW_NGINX_VERSION_BURST:-5}
+      CW_NGINX_DOWNLOAD_RATE: ${CW_NGINX_DOWNLOAD_RATE:-30}
+      CW_NGINX_DOWNLOAD_BURST: ${CW_NGINX_DOWNLOAD_BURST:-6}
+      CW_NGINX_DOWNLOAD_CONNECTIONS: ${CW_NGINX_DOWNLOAD_CONNECTIONS:-2}
+      CW_NGINX_DOWNLOAD_BANDWIDTH: ${CW_NGINX_DOWNLOAD_BANDWIDTH:-2m}
+    volumes:
+      - *apk_distribution
     restart: unless-stopped
     ports:
       - "192.168.3.128:8080:80"
     networks:
       - frontend
+      - ingress
     depends_on:
       - api
     mem_limit: 256m
@@ -72,6 +104,8 @@ networks:
     internal: true
   backend:
     internal: true
+  ingress:
+    driver: bridge
 
 volumes:
   database_data:

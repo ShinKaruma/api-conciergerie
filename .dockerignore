@@ -5,6 +5,8 @@
 .env.*
 !.env.example
 docker/workshop/.env
+docker/workshop/downloads/
+**/*.apk
 vendor/
 var/
 config/jwt/*.pem

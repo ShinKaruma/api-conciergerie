@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="{{ site_indexable and not (noindex|default(false)) ? 'index,follow' : 'noindex,nofollow' }}">
+  <meta name="description" content="Concierway, logiciel de gestion pour les équipes de conciergerie et leurs propriétaires.">
+  <meta name="referrer" content="no-referrer">
+  <title>{% block title %}Concierway{% endblock %}</title>
+  <link rel="stylesheet" href="{{ asset('web/concierway.css') }}">
+</head>
+<body>
+  <a class="skip" href="#content">Aller au contenu</a>
+  <header class="frame bar">
+    <a class="wordmark" href="{{ path('site_home') }}">Concierway</a>
+    {% block navigation %}
+      <nav aria-label="Navigation principale">
+        <a href="{{ path('site_features') }}">Fonctionnalités</a>
+        <a href="{{ path('site_gallery') }}">Application</a>
+        <a href="{{ path('site_download') }}">Télécharger</a>
+        <a href="{{ path('site_pricing') }}">Tarification</a>
+        <a class="button" href="{{ path('site_access') }}">Demander un accès</a>
+      </nav>
+    {% endblock %}
+  </header>
+  <main id="content" class="frame">{% block body %}{% endblock %}</main>
+  {% block footer %}
+  <footer class="frame foot">
+    <span>Concierway</span>
+    <nav aria-label="Informations légales">
+      <a href="{{ path('site_legal',{topic:'mentions-legales'}) }}">Mentions légales</a>
+      <a href="{{ path('site_legal',{topic:'confidentialite'}) }}">Confidentialité</a>
+      <a href="{{ path('site_legal',{topic:'donnees'}) }}">Données</a>
+      <a href="{{ path('site_legal',{topic:'conditions-utilisation'}) }}">Conditions d’utilisation</a>
+      <a href="{{ path('site_legal',{topic:'conditions-commerciales'}) }}">Conditions commerciales</a>
+    </nav>
+  </footer>
+  {% endblock %}
+</body>
+</html>

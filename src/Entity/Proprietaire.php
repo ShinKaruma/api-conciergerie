@@ -19,7 +19,8 @@ use ApiPlatform\Doctrine\Orm\Filter\ExactFilter;
 #[ORM\Entity(repositoryClass: ProprietaireRepository::class)]
 #[ApiResource(
     operations: [
-        new Get(normalizationContext: ['groups' => ['proprietaire:detail', 'user:me']]),
+        new Get(normalizationContext: ['groups' => ['proprietaire:detail', 'user:me'],
+        'enable_max_depth' => true]),
         new GetCollection(
             normalizationContext: ['groups' => ['proprietaire:list']],
             parameters: [

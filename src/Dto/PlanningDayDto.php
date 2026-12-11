@@ -9,6 +9,7 @@ class PlanningDayDto
     #[Groups(['planning:read'])]
     public string $date;
 
+    /** @var list<PlanningEventDto> */
     #[Groups(['planning:read'])]
     public array $events = [];
 }

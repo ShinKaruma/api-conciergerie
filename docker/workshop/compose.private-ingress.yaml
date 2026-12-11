@@ -1,0 +1,11 @@
+# Apply with compose.yaml for a deployment reached only through a reverse proxy.
+services:
+  gateway:
+    ports: !reset []
+    expose:
+      - "80"
+networks:
+  ingress:
+    driver: !reset null
+    external: true
+    name: ${CONCIERWAY_INGRESS_NETWORK:?Provide a private network shared with the reverse proxy}
