@@ -1,0 +1,23 @@
+
+FROM nginx:1.28-alpine
+
+WORKDIR /var/www/html
+
+COPY public/ /var/www/html/public/
+
+ENV NGINX_ENVSUBST_FILTER="^CW_" \
+    CW_NGINX_IP_RATE=40 \
+    CW_NGINX_IP_BURST=60 \
+    CW_NGINX_GLOBAL_RATE=25 \
+    CW_NGINX_GLOBAL_BURST=40 \
+    CW_NGINX_TRUSTED_PROXY=172.18.0.2/32 \
+    CW_NGINX_VERSION_RATE=60 \
+    CW_NGINX_VERSION_BURST=5 \
+    CW_NGINX_DOWNLOAD_RATE=30 \
+    CW_NGINX_DOWNLOAD_BURST=6 \
+    CW_NGINX_DOWNLOAD_CONNECTIONS=2 \
+    CW_NGINX_DOWNLOAD_GLOBAL_CONNECTIONS=10 \
+    CW_NGINX_DOWNLOAD_BANDWIDTH=2m
+
+RUN sed -i 's/^worker_processes.*/worker_processes 1;/' /etc/nginx/nginx.conf
+COPY docker/production/nginx.conf /etc/nginx/templates/default.conf.template

@@ -20,3 +20,11 @@
 
 # Fichiers locaux de développement
 /config/reference.php
+
+# Concierway production secrets
+/docker/production/.env
+/docker/production/.env.*
+!/docker/production/.env.example
+/docker/production/compose.test.yaml
+/docker/production/downloads/
+/docker/production/nginx.test-proxy.conf
