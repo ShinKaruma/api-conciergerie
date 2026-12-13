@@ -20,7 +20,8 @@ h2{font-size:1.45rem;letter-spacing:-.025em}
 .cards,.gallery,.stats,.field-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:var(--gap)}
 .cards article,.stats article,.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:1.3rem}
 .placeholder{background:var(--paper);border:1px dashed #929b93;color:var(--muted);border-radius:var(--radius);display:grid;place-items:center;text-align:center;padding:1rem}
-.hero-image{aspect-ratio:5/4}.screen{display:block;width:100%;height:auto;border-radius:var(--radius);border:1px solid var(--line)}.gallery figure{margin:0;max-width:15rem}.gallery figcaption{padding-top:.6rem;font-weight:650}
+.hero-image{display:block;width:100%;height:auto;aspect-ratio:1080/930;object-fit:cover;object-position:center 15.4%;border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 .6rem 1.8rem rgb(29 33 31 / .09)}
+.screen{display:block;width:100%;height:auto;border-radius:var(--radius);border:1px solid var(--line)}.gallery figure{margin:0;max-width:15rem}.gallery figcaption{padding-top:.6rem;font-weight:650}
 .button{display:inline-block;background:var(--accent);border:1px solid transparent;color:white;text-decoration:none;padding:.6rem 1rem;border-radius:.5rem;font:inherit;cursor:pointer;font-weight:600;justify-self:start}
 .form-layout{display:grid;gap:1rem;margin-block:1.4rem}
 label{display:grid;gap:.35rem;font-weight:630}
@@ -35,4 +36,4 @@ details{border-bottom:1px solid var(--line);padding-block:.8rem}summary{cursor:p
 .download-details dt,#download-countdown{color:var(--muted)}
 .download-details dd{margin:0;font-weight:650}
 .download-status:not(:empty){margin:.85rem 0 0}
-@media(max-width:46rem){.hero{grid-template-columns:1fr;padding-block:3rem}.bar,.foot{align-items:flex-start;flex-direction:column}.hero-image{max-height:20rem}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:46rem){.hero{grid-template-columns:1fr;padding-block:3rem}.bar,.foot{align-items:flex-start;flex-direction:column}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
