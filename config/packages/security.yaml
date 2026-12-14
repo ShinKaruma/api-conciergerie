@@ -74,7 +74,7 @@ security:
             - { path: ^/admin(?:/|$), roles: ROLE_PLATFORM_ADMIN }
             - { path: ^/api/auth, roles: PUBLIC_ACCESS }
             - { path: ^/api/register$, roles: PUBLIC_ACCESS }
-            - { path: ^/api/account-links/(verify|reset)$, roles: PUBLIC_ACCESS }
+            - { path: ^/api/account-links/(verify|reset|activate)$, roles: PUBLIC_ACCESS }
             - { path: ^/api/token/refresh, roles: PUBLIC_ACCESS }
             - { path: ^/api, roles: IS_AUTHENTICATED_FULLY }
 

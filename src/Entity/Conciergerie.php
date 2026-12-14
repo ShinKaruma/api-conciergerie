@@ -66,6 +66,12 @@ class Conciergerie
     #[ORM\Column(length: 180, nullable: true)]
     public ?string $billingEmail = null;
 
+    #[ORM\Column(length: 180, nullable: true)]
+    public ?string $professionalEmail = null;
+
+    #[ORM\Column(length: 255, nullable: true)]
+    public ?string $professionalPhone = null;
+
     #[ORM\Column(type: 'text', nullable: true)]
     public ?string $commercialNotes = null;
 

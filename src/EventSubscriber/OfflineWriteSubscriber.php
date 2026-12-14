@@ -58,15 +58,21 @@ final class OfflineWriteSubscriber implements EventSubscriberInterface
         if ($key === null || !in_array($request->getMethod(), ['POST', 'PATCH', 'DELETE'], true)) {
             return;
         }
-        if (!preg_match('~^/api/(appartements|locations|location_services|services)(?:/([1-9]\d{0,9})(?:/(realiser|annuler))?)?$~D', $request->getPathInfo(), $route)) {
+        $ownerCreation = $request->isMethod('POST') && $request->getPathInfo() === '/api/proprietaires';
+        $route = [];
+        if (!$ownerCreation && !preg_match('~^/api/(appartements|locations|location_services|services)(?:/([1-9]\d{0,9})(?:/(realiser|annuler))?)?$~D', $request->getPathInfo(), $route)) {
             return;
         }
         $user = $this->security->getUser();
-        $class = OfflineConflicts::RESOURCES[$route[1]];
+        $class = $ownerCreation ? \App\Entity\Proprietaire::class : OfflineConflicts::RESOURCES[$route[1]];
         $id = isset($route[2]) ? (int) $route[2] : null;
         $version = $request->headers->get('X-Base-Revision');
         $resolution = $request->headers->get('X-Resolve-Conflict');
         if (!$user instanceof User || !$user->getId() || !$user->getConciergerie()?->getId()) {
+            $event->setResponse(self::error('forbidden', 403));
+            return;
+        }
+        if ($ownerCreation && $user->getTypeUser() !== 'CONCIERGE') {
             $event->setResponse(self::error('forbidden', 403));
             return;
         }
@@ -190,7 +196,8 @@ final class OfflineWriteSubscriber implements EventSubscriberInterface
         if (!$response->isSuccessful()) {
             if (in_array($response->getStatusCode(), [400, 403, 404, 405, 409, 412, 415, 422], true)) {
                 $data = json_decode((string) $response->getContent(), true);
-                $outcome = ($data['code'] ?? null) === 'rental_overlap' ? 'rental_overlap' : null;
+                $code = $data['code'] ?? null;
+                $outcome = in_array($code, ['rental_overlap', 'owner_email_unavailable', 'invalid_owner'], true) ? $code : null;
                 $this->reject($request, $response->getStatusCode(), $outcome);
             } else {
                 $this->rollback($request);

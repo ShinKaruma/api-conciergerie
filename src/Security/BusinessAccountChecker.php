@@ -11,7 +11,12 @@ use Symfony\Component\Security\Core\User\UserInterface;
 
 final class BusinessAccountChecker implements UserCheckerInterface
 {
-    public function checkPreAuth(UserInterface $user): void {}
+    public function checkPreAuth(UserInterface $user): void
+    {
+        if ($user instanceof User && $user->activationPending) {
+            throw new \Symfony\Component\Security\Core\Exception\BadCredentialsException();
+        }
+    }
 
     public function checkPostAuth(UserInterface $user): void
     {

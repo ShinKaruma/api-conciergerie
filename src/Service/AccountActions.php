@@ -38,12 +38,13 @@ final class AccountActions
         $token = bin2hex(random_bytes(32));
         $address = $next ?? $user->getEmail();
         $ticket = new AccountTicket($token, $user, $purpose, $address, $user->getEmail(),
-            $this->credentialDigest($user), new \DateTimeImmutable($purpose === 'reset' ? '+30 minutes' : '+24 hours'));
+            $this->credentialDigest($user), new \DateTimeImmutable(in_array($purpose, ['reset', 'activate'], true) ? '+30 minutes' : '+24 hours'));
         $this->em->persist($ticket);
         $this->em->flush();
         $url = rtrim($this->siteUrl, '/').$this->urls->generate('site_account_action', ['token' => $token]);
         $subject = match ($purpose) {
             'reset' => 'Réinitialiser votre mot de passe Concierway',
+            'activate' => 'Activer votre compte propriétaire Concierway',
             'change' => 'Confirmer votre nouvelle adresse Concierway',
             default => 'Confirmer votre adresse Concierway',
         };
@@ -66,7 +67,7 @@ final class AccountActions
     {
         $ticket = $this->ticket($token);
         if (!$ticket) return 'invalid';
-        if ($ticket->purpose === 'reset' && !self::validPassword($password)) return 'password';
+        if (in_array($ticket->purpose, ['reset', 'activate'], true) && !self::validPassword($password)) return 'password';
         $user = $ticket->account;
         $agency = $user->getConciergerie();
         try {
@@ -77,7 +78,13 @@ final class AccountActions
                 $this->em->lock($ticket, LockMode::PESSIMISTIC_WRITE);
                 $this->em->refresh($ticket);
                 if (!$this->isValid($ticket)) return 'invalid';
-                if ($ticket->purpose === 'verify') {
+                if ($ticket->purpose === 'activate') {
+                    if (!$agency || $agency->commercialState === 'SUSPENDED') return 'capacity';
+                    $user->setPassword($this->hasher->hashPassword($user, $password));
+                    $user->activationPending = false;
+                    $user->emailVerified = true;
+                    $user->registrationUntil = null;
+                } elseif ($ticket->purpose === 'verify') {
                     if (!$agency || $agency->commercialState === 'SUSPENDED'
                         || ($user->getTypeUser() === 'CONCIERGE' && !$this->capacity->hasPlace($agency, $user->getId()))) {
                         return 'capacity';
@@ -106,7 +113,12 @@ final class AccountActions
         return $ticket->usedAt === null && $ticket->expiresAt > new \DateTimeImmutable()
             && $ticket->previousAddress === $ticket->account->getEmail()
             && hash_equals($ticket->credentialDigest, $this->credentialDigest($ticket->account))
-            && ($ticket->purpose !== 'verify' || !$ticket->account->emailVerified);
+            && match ($ticket->purpose) {
+                'activate' => $ticket->account->activationPending && !$ticket->account->emailVerified,
+                'verify' => !$ticket->account->activationPending && !$ticket->account->emailVerified,
+                'reset', 'change' => !$ticket->account->activationPending && $ticket->account->emailVerified,
+                default => false,
+            };
     }
 
     private function credentialDigest(User $user): string

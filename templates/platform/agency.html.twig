@@ -7,6 +7,8 @@
 <input type="hidden" name="_token" value="{{ csrf_token('agency:' ~ (agency.id ?: 'new')) }}">
 <label>Nom<input name="name" maxlength="255" value="{{ agency.nom }}" required></label>
 <label>Email de facturation<input type="email" name="billing_email" maxlength="180" value="{{ agency.billingEmail }}"></label>
+<label>Email général publié dans l’annuaire<input type="email" name="professional_email" maxlength="180" value="{{ agency.professionalEmail }}"></label>
+<label>Téléphone général publié dans l’annuaire<input type="tel" name="professional_phone" maxlength="80" value="{{ agency.professionalPhone }}"></label>
 <div class="field-pair">
 <label>Abonnement<select name="plan">{% for plan in plans %}<option {{ agency.plan == plan ? 'selected' }}>{{ plan }}</option>{% endfor %}</select></label>
 <label>État<select name="state">{% for state in states %}<option {{ agency.commercialState == state ? 'selected' }}>{{ state }}</option>{% endfor %}</select></label>
@@ -30,11 +32,21 @@
 <button class="button" type="submit">Enregistrer</button>
 </form>
 {% if agency.id %}
-<h2>Volumes et comptes associés</h2>
+<h2>Volumes et habilitations des concierges</h2>
 <div class="stats">{% for label, amount in volumes %}<article><strong>{{ amount }}</strong><br>{{ label }}</article>{% endfor %}</div>
-<div class="table"><table><thead><tr><th>Nom</th><th>Email</th><th>Type</th><th>Vérification</th></tr></thead><tbody>
-{% for account in accounts %}<tr><td>{{ account.prenom }} {{ account.nom }}</td><td>{{ account.email }}</td><td>{{ account.typeUser }}</td><td>{{ account.emailVerified ? 'Vérifié' : 'En attente' }}</td></tr>
-{% else %}<tr><td colspan="4">Aucun compte</td></tr>{% endfor %}
+<div class="table"><table><thead><tr><th>Concierge</th><th>Vérification</th><th>Invitations propriétaire</th><th>Action</th></tr></thead><tbody>
+{% for account in staff %}
+{% set action = account.ownerInvitationsAllowed ? 'revoke' : 'grant' %}
+<tr>
+<td>{{ account.prenom }} {{ account.nom }} (#{{ account.id }})</td>
+<td>{{ account.emailVerified ? 'Vérifié' : 'En attente' }}</td>
+<td>{{ account.ownerInvitationsAllowed ? 'Autorisées' : 'Non autorisées' }}</td>
+<td><form method="post" action="{{ path('platform_owner_invitations', {id: agency.id, userId: account.id}) }}">
+<input type="hidden" name="_token" value="{{ csrf_token('owner-invitations:' ~ agency.id ~ ':' ~ account.id ~ ':' ~ action) }}">
+<button class="button" type="submit" name="action" value="{{ action }}">{{ account.ownerInvitationsAllowed ? 'Révoquer' : 'Autoriser' }}</button>
+</form></td>
+</tr>
+{% else %}<tr><td colspan="4">Aucun concierge</td></tr>{% endfor %}
 </tbody></table></div>
 {% endif %}
 </section>

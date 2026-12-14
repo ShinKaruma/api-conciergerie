@@ -2,6 +2,7 @@
 
 namespace App\Controller;
 
+use App\Dto\ProfessionalContact;
 use App\Entity\RefreshToken;
 use App\Entity\User;
 use App\Service\AccountActions;
@@ -18,6 +19,39 @@ use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 
 final class AccountController extends AbstractController
 {
+    #[Route('/api/me/professional-contact', name: 'api_account_professional_contact', methods: ['GET', 'PATCH'])]
+    public function professionalContact(Request $request, EntityManagerInterface $em): JsonResponse
+    {
+        $user = $this->getUser();
+        $headers = ['Cache-Control' => 'no-store'];
+        if (!$user instanceof User || !$user->emailVerified || !$user->getConciergerie()
+            || $user->getTypeUser() !== 'CONCIERGE' || !$user->getConcierge()) {
+            return $this->json(['error' => 'forbidden'], 403, $headers);
+        }
+
+        if ($request->isMethod('PATCH')) {
+            $fields = $this->readFields($request, ['professionalEmail', 'professionalPhone']);
+            if ($fields === null) {
+                return $this->json(['error' => 'invalid_professional_contact'], 400, $headers);
+            }
+            try {
+                $email = isset($fields['professionalEmail']) ? ProfessionalContact::email($fields['professionalEmail']) : $user->professionalEmail;
+                $phone = isset($fields['professionalPhone']) ? ProfessionalContact::phone($fields['professionalPhone']) : $user->professionalPhone;
+            } catch (\InvalidArgumentException $exception) {
+                return $this->json(['error' => $exception->getMessage()], 422, $headers);
+            }
+
+            $user->professionalEmail = $email;
+            $user->professionalPhone = $phone;
+            $em->flush();
+        }
+
+        return $this->json([
+            'professionalEmail' => $user->professionalEmail,
+            'professionalPhone' => $user->professionalPhone,
+        ], 200, $headers);
+    }
+
     #[Route('/api/me/profile', name: 'api_account_profile', methods: ['PATCH'])]
     public function updateProfile(
         Request $request,

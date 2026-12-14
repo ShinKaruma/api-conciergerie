@@ -2,7 +2,7 @@
 {% set noindex = true %}
 {% block body %}
 <section class="page narrow">
-<h1>{{ purpose == 'reset' ? 'Récupérer votre compte' : 'Confirmer votre adresse email' }}</h1>
+<h1>{{ purpose == 'activate' ? 'Activer votre compte propriétaire' : (purpose == 'reset' ? 'Récupérer votre compte' : 'Confirmer votre adresse email') }}</h1>
 {% if sent %}<p>Si cette adresse est associée à un compte concerné, vous recevrez un lien par email.</p>
 {% else %}
 <form method="post" class="form-layout">

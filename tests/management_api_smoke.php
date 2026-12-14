@@ -71,6 +71,10 @@ try {
     if ($postgres !== null && $em->getConnection()->createSchemaManager()->listTableNames() !== []) {
         throw new RuntimeException('Use an empty, disposable PostgreSQL test database.');
     }
+    $mappingErrors = (new \Doctrine\ORM\Tools\SchemaValidator($em))->validateMapping();
+    if ($mappingErrors !== []) {
+        throw new RuntimeException('Invalid Doctrine mapping: '.json_encode($mappingErrors, JSON_THROW_ON_ERROR));
+    }
     (new SchemaTool($em))->createSchema($em->getMetadataFactory()->getAllMetadata());
 
     $makeOwner = static function (string $code) use ($em): Proprietaire {
@@ -132,7 +136,8 @@ try {
         // Recreate the pre-upgrade shape around already stored business data.
         $connection = $em->getConnection();
         $connection->executeStatement('DROP TABLE account_ticket, commercial_event, platform_admin, access_request, offline_conflict, offline_receipt');
-        $connection->executeStatement('ALTER TABLE "user" DROP email_verified, DROP registration_until');
+        $connection->executeStatement('ALTER TABLE "user" DROP email_verified, DROP registration_until, DROP activation_pending,
+            DROP owner_invitations_allowed, DROP professional_email, DROP professional_phone');
         foreach ($connection->createSchemaManager()->listTableIndexes('conciergerie') as $index) {
             if ($index->isUnique() && $index->getColumns() === ['code_synchro']) {
                 $connection->executeStatement('DROP INDEX '.$connection->quoteIdentifier($index->getName()));
@@ -141,11 +146,11 @@ try {
         $connection->executeStatement('ALTER TABLE conciergerie ALTER code_synchro TYPE VARCHAR(5),
             ALTER code_synchro SET NOT NULL, DROP plan, DROP commercial_state, DROP staff_limit, DROP monthly_cents,
             DROP accepting_registrations, DROP billing_email, DROP commercial_notes, DROP started_on,
-            DROP trial_ends_on, DROP paid_through, DROP regularize_through');
+            DROP trial_ends_on, DROP paid_through, DROP regularize_through, DROP professional_email, DROP professional_phone');
         foreach (['appartement', 'location', 'location_service', 'service'] as $table) {
             $connection->executeStatement('ALTER TABLE '.$table.' DROP revision');
         }
-        foreach (['Version20261209110000', 'Version20261209113000', 'Version20261209140000', 'Version20261209143000', 'Version20261209150000', 'Version20261209152000'] as $version) {
+        foreach (['Version20261209110000', 'Version20261209113000', 'Version20261209140000', 'Version20261209143000', 'Version20261209150000', 'Version20261209152000', 'Version20261214100000'] as $version) {
             require_once dirname(__DIR__).'/migrations/'.$version.'.php';
             $class = 'DoctrineMigrations\\'.$version;
             $migration = new $class($connection, new \Psr\Log\NullLogger());
@@ -190,6 +195,7 @@ try {
             $request = Request::create($path, $method, server: $server,
                 content: $payload === null ? null : json_encode($payload, JSON_THROW_ON_ERROR));
             $response = $kernel->handle($request);
+            $kernel->terminate($request, $response);
             $data = json_decode((string) $response->getContent(), true) ?? [];
             $status = $response->getStatusCode();
             $retryAfter = $response->headers->get('Retry-After');
@@ -546,11 +552,12 @@ try {
     $expect(!isset($otherRows[$aptConflict['conflictId']]), 'Another agency must not see the redacted outcome.');
 
     $cookies = [];
-    $browser = static function (string $method, string $path, int $expected, array $fields = []) use (&$cookies, &$checks, $testIp): string {
+    $browserIp = $testIp;
+    $browser = static function (string $method, string $path, int $expected, array $fields = []) use (&$cookies, &$checks, &$browserIp): string {
         $kernel = new Kernel('test', true);
         $kernel->boot();
         try {
-            $response = $kernel->handle(Request::create($path, $method, $fields, $cookies, server: ['REMOTE_ADDR' => $testIp]));
+            $response = $kernel->handle(Request::create($path, $method, $fields, $cookies, server: ['REMOTE_ADDR' => $browserIp]));
             foreach ($response->headers->getCookies() as $cookie) {
                 $cookies[$cookie->getName()] = $cookie->getValue();
             }
@@ -611,6 +618,191 @@ try {
     $browser('POST', '/admin/agencies/new', 303, $agencyFields);
     $browser('POST', '/admin/agencies/new', 422, $agencyFields);
     $expect(str_contains($browser('GET', '/admin', 200), 'Conciergerie Fictive'), 'Founder agency missing.');
+    $browserIp = '2001:db8:1100::2';
+    $pendingAddress = ['email' => 'pending-owner@example.test'];
+    $ownerDraft = $pendingAddress + ['nom' => 'Précréé', 'prenom' => 'Fictif'];
+    $request('POST', '/api/proprietaires', $tokenA, [403], $ownerDraft, $key(200));
+    $request('POST', '/api/proprietaires', $staffToken, [422], ['nom' => ''], $key(201));
+    $ownerReceipt = $request('POST', '/api/proprietaires', $staffToken, [201], $ownerDraft, $key(202));
+    $expect($mailLink === null && $ownerReceipt['revision'] === 1,
+        'Precreation must return a receipt without sending an email.');
+    // The client loses the first response and retries the same payload and key.
+    $replayedOwner = $request('POST', '/api/proprietaires', $staffToken, [201], $ownerDraft, $key(202));
+    $receiptCheck = new Kernel('test', true);
+    $receiptCheck->boot();
+    $receiptDb = $receiptCheck->getContainer()->get('doctrine')->getConnection();
+    $ownerIds = $receiptDb->fetchFirstColumn('SELECT p.id FROM proprietaire p JOIN "user" u ON u.id = p.id_user WHERE u.email = ?',
+        [$pendingAddress['email']]);
+    $receiptCheck->shutdown();
+    $expect($replayedOwner === $ownerReceipt && array_map('intval', $ownerIds) === [$replayedOwner['id']],
+        'Losing the original response and retrying must return the original owner ID without a duplicate.');
+    $duplicate = $request('POST', '/api/proprietaires', $staffToken, [409],
+        array_replace($ownerDraft, ['email' => strtoupper($pendingAddress['email'])]), $key(203));
+    $expect(($duplicate['code'] ?? null) === 'owner_email_unavailable', 'Duplicate owner email was not classified.');
+    $expect($request('POST', '/api/proprietaires', $staffToken, [409],
+        array_replace($ownerDraft, ['email' => strtoupper($pendingAddress['email'])]), $key(203)) === $duplicate,
+        'Replaying a duplicate email must preserve the conflict reason.');
+    $pendingId = $ownerReceipt['id'];
+    $pendingIri = '/api/proprietaires/'.$pendingId;
+    $foreignToken = $login('foreignstaff@example.test');
+    if ($postgres !== null) {
+        $concurrentDraft = array_replace($ownerDraft, ['email' => 'concurrent-owner@example.test']);
+        $post = ['method' => 'POST', 'path' => '/api/proprietaires', 'payload' => $concurrentDraft];
+        $expect($race([
+            $post + ['token' => $staffToken, 'headers' => $key(206)],
+            $post + ['token' => $staffToken, 'headers' => $key(206)],
+        ]) === [201, 201], 'A replay racing the original owner creation must re-use its receipt.');
+        $sameEmail = array_replace($concurrentDraft, ['email' => 'cross-agency-race@example.test']);
+        $post['payload'] = $sameEmail;
+        $expect($race([
+            $post + ['token' => $staffToken, 'headers' => $key(207)],
+            $post + ['token' => $foreignToken, 'headers' => $key(208)],
+        ]) === [201, 409], 'Concurrent owner creation in different agencies must reserve an address only once.');
+    }
+    $request('GET', $pendingIri, $foreignToken, [404]);
+    $request('POST', '/api/appartements', $foreignToken, [400, 403, 404, 422],
+        $apartmentCreate + ['proprietaire' => $pendingIri]);
+    $pendingApartment = $request('POST', '/api/appartements', $staffToken, [201],
+        $apartmentCreate + ['proprietaire' => $pendingIri], $key(204));
+    $pendingBooking = $request('POST', '/api/locations', $staffToken, [201],
+        array_replace($booking, ['appartementId' => $pendingApartment['id']]), $key(205));
+    $request('POST', '/api/login_check', null, [401], $pendingAddress + ['password' => 'fixture-password']);
+    $request('POST', $pendingIri.'/invitation', $staffToken, [403]);
+    $request('POST', $pendingIri.'/invitation', $tokenA, [403]);
+
+    $contactPath = '/api/me/professional-contact';
+    $general = '/api/conciergerie/me';
+    $emptyContact = ['professionalEmail' => null, 'professionalPhone' => null];
+    $request('GET', $contactPath, null, [401]);
+    $request('GET', $contactPath, $tokenA, [403]);
+    $request('PATCH', $contactPath, $tokenA, [403], ['professionalEmail' => 'owner@example.test']);
+    $expect($request('GET', $contactPath, $staffToken, [200]) === $emptyContact,
+        'Personal details must not populate professional details automatically.');
+    $baselineProfile = $request('GET', '/api/me', $staffToken, [200]);
+    $request('PATCH', $contactPath, $staffToken, [400], ['id' => $foreignStaff->getId(), 'professionalEmail' => 'override@example.test']);
+    $request('PATCH', $contactPath, $staffToken, [400], ['ownerInvitationsAllowed' => 'true']);
+    $request('PATCH', '/api/me/profile', $staffToken, [400], ['ownerInvitationsAllowed' => 'true']);
+    $request('PATCH', $contactPath, $staffToken, [422], ['professionalEmail' => 'invalid', 'professionalPhone' => '0123456789']);
+    $request('PATCH', $contactPath, $staffToken, [422], ['professionalPhone' => 'javascript:123']);
+    $expect($request('GET', $contactPath, $staffToken, [200]) === $emptyContact,
+        'A rejected update must not publish the other field.');
+    $published = ['professionalEmail' => 'office@example.test', 'professionalPhone' => '+33 1 02 03 04 05'];
+    $expect($request('PATCH', $contactPath, $staffToken, [200], $published) === $published,
+        'A concierge must be able to publish professional details.');
+    $afterProfile = $request('GET', '/api/me', $staffToken, [200]);
+    $expect($baselineProfile['email'] === $afterProfile['email'] && $baselineProfile['telephone'] === $afterProfile['telephone'],
+        'Professional publication changed the personal account.');
+    $expect($request('GET', $contactPath, $foreignToken, [200]) === $emptyContact,
+        'Publication for one concierge changed another account.');
+
+    $agencyId = $ownerA->getUser()->getConciergerie()->getId();
+    $adminAgency = '/admin/agencies/'.$agencyId;
+    $invitePath = $adminAgency.'/concierges/'.$staff->getId().'/owner-invitations';
+    $agencyPage = $browser('GET', $adminAgency, 200);
+    $expect(!str_contains($agencyPage, $pendingAddress['email']) && !str_contains($agencyPage, 'testa@example.test'),
+        'The administration page exposed owner email addresses.');
+    $formFields = array_replace($agencyFields, ['_token' => $csrf($agencyPage), 'name' => 'Test TESTA', 'plan' => 'INTERNAL',
+        'code_mode' => 'keep', 'professional_email' => 'agency@example.test', 'professional_phone' => '01 02 03 04 05']);
+    $browser('POST', $adminAgency, 403, array_replace($formFields, ['_token' => 'bad']));
+    $browser('POST', $adminAgency, 422, array_replace($formFields, ['professional_phone' => 'invalid']));
+    $browser('POST', $adminAgency, 303, $formFields);
+    $agencyContacts = $request('GET', $general, $tokenA, [200]);
+    $expect($agencyContacts['email'] === 'agency@example.test' && $agencyContacts['telephone'] === '01 02 03 04 05',
+        'Agency contact details did not reach the owner directory.');
+    $browser('POST', $adminAgency, 303, array_replace($formFields, ['professional_email' => '', 'professional_phone' => '']));
+    $agencyContacts = $request('GET', $general, $tokenA, [200]);
+    $expect($agencyContacts['email'] === null && $agencyContacts['telephone'] === null,
+        'An empty administrative form field must withdraw the published agency contact.');
+
+    $permissionFields = static function (string $page, string $path, string $action) use ($csrf): array {
+        $offset = strpos($page, 'action="'.$path.'"');
+        if ($offset === false) throw new RuntimeException('Invitation form missing.');
+
+        return ['_token' => $csrf(substr($page, $offset)), 'action' => $action];
+    };
+    $request('POST', $invitePath, $staffToken, [302, 401, 403], ['action' => 'grant']);
+    $browser('POST', $invitePath, 403, ['_token' => 'bad', 'action' => 'grant']);
+    $grant = $permissionFields($browser('GET', $adminAgency, 200), $invitePath, 'grant');
+    $browser('POST', $invitePath, 303, $grant);
+    $browser('POST', $invitePath, 303, $grant);
+    $revoke = $permissionFields($browser('GET', $adminAgency, 200), $invitePath, 'revoke');
+    $expect($grant['_token'] !== $revoke['_token'], 'Grant and revoke must have action-specific CSRF protection.');
+    $browser('POST', $invitePath, 403, array_replace($grant, ['action' => 'revoke']));
+    $foreignAgency = '/admin/agencies/'.$ownerB->getUser()->getConciergerie()->getId();
+    $foreignInvite = $foreignAgency.'/concierges/'.$foreignStaff->getId().'/owner-invitations';
+    $browser('POST', $foreignInvite, 303,
+        $permissionFields($browser('GET', $foreignAgency, 200), $foreignInvite, 'grant'));
+    $request('POST', $pendingIri.'/invitation', $foreignToken, [404]);
+    $request('POST', $pendingIri.'/invitation', $staffToken, [202]);
+    $expiredActivation = $mailLink;
+    $expect(is_string($expiredActivation), 'An authorized invitation must issue a link.');
+    $browser('POST', $invitePath, 303, $revoke);
+    $request('POST', $pendingIri.'/invitation', $staffToken, [403]);
+    $expect($mailLink === null && !$request('GET', $general, $staffToken, [200])['compte']['peutInviter'],
+        'Revocation did not take effect immediately for the existing JWT.');
+    $directoryKernel = new Kernel('test', true);
+    $directoryKernel->boot();
+    $directoryConnection = $directoryKernel->getContainer()->get('doctrine')->getConnection();
+    $audit = $directoryConnection->fetchAllAssociative("SELECT event, changes, actor_id FROM commercial_event
+        WHERE agency_id = ? AND event IN ('OWNER_INVITATIONS_GRANTED', 'OWNER_INVITATIONS_REVOKED') ORDER BY id", [$agencyId]);
+    $expect(array_column($audit, 'event') === ['OWNER_INVITATIONS_GRANTED', 'OWNER_INVITATIONS_REVOKED']
+        && json_decode($audit[0]['changes'], true) === ['userId' => $staff->getId(), 'before' => false, 'after' => true]
+        && json_decode($audit[1]['changes'], true) === ['userId' => $staff->getId(), 'before' => true, 'after' => false]
+        && (int) $audit[0]['actor_id'] > 0 && $audit[0]['actor_id'] === $audit[1]['actor_id'],
+        'The existing audit must record each real permission transition, actor and target.');
+    $directoryConnection->executeStatement(
+        'UPDATE account_ticket SET expires_at = ? WHERE digest = ?', ['2000-01-01 00:00:00', hash('sha256', basename($expiredActivation))]);
+    $directoryKernel->shutdown();
+    $expect(str_contains($browser('GET', $expiredActivation, 200), 'expiré'), 'Expired activation link accepted.');
+    $staffDirectory = $request('GET', '/api/conciergerie/me/contacts', $staffToken, [200]);
+    $pendingContact = array_values(array_filter($staffDirectory['proprietaires'], static fn ($row) => $row['id'] === $pendingId))[0] ?? [];
+    $expect($pendingContact['statut'] === 'PENDING' && $pendingContact['activable']
+        && $pendingContact['nombreAppartements'] === 1, 'Staff must see the pending owner with an apartment count.');
+    $foreignDirectory = $request('GET', '/api/conciergerie/me/contacts', $foreignToken, [200]);
+    $expect(!in_array($pendingId, array_column($foreignDirectory['proprietaires'], 'id'), true),
+        'A foreign concierge must not see a pending owner.');
+    $ownerDirectory = $request('GET', '/api/conciergerie/me/contacts', $tokenA, [200]);
+    $expect($ownerDirectory['proprietaires'] === [] && array_column($ownerDirectory['concierges'], 'email') === ['office@example.test'],
+        'Owner directory must show only professional contact details of active staff.');
+    $expect(!str_contains(json_encode($ownerDirectory, JSON_THROW_ON_ERROR), 'teststaff@example.test'),
+        'Owner directory exposed a login email.');
+    $expect($request('PATCH', $contactPath, $staffToken, [200], ['professionalEmail' => ' '])
+        === ['professionalEmail' => null, 'professionalPhone' => $published['professionalPhone']],
+        'Omitting the phone in a PATCH must retain it.');
+    $clearedEmail = $request('GET', '/api/conciergerie/me/contacts', $tokenA, [200])['concierges'][0];
+    $expect($clearedEmail['email'] === null && $clearedEmail['telephone'] === $published['professionalPhone'],
+        'Removing a professional email must update the directory without removing the phone.');
+    $request('PATCH', $contactPath, $staffToken, [200], ['professionalPhone' => '']);
+    $staffContact = $request('GET', '/api/conciergerie/me/contacts', $tokenA, [200])['concierges'][0];
+    $expect($staffContact['telephone'] === null, 'Removing a professional phone must withdraw it from the directory.');
+    $browser('POST', $invitePath, 303, $grant);
+    $agencyView = $request('GET', '/api/conciergerie/me', $tokenA, [200]);
+    $expect($agencyView['id'] === $ownerA->getUser()->getConciergerie()->getId()
+        && !array_key_exists('codeSynchro', $agencyView) && !array_key_exists('billingEmail', $agencyView)
+        && !$agencyView['compte']['peutInviter'], 'Directory metadata exposed administrative fields or permissions.');
+    $linkHeaders = ['REMOTE_ADDR' => '2001:db8:1100::1'];
+    $accepted = $request('POST', '/api/account-links/activate', null, [202], ['email' => 'unknown-owner@example.test'], $linkHeaders);
+    $expect($mailLink === null, 'Unknown addresses should not get an activation link.');
+    $request('POST', '/api/account-links/verify', null, [202], $pendingAddress, $linkHeaders);
+    $expect($mailLink === null, 'A precreated owner must not bypass activation with an ordinary verification link.');
+    $expect($request('POST', '/api/account-links/activate', null, [202], $pendingAddress, $linkHeaders) === $accepted,
+        'Public activation response must not disclose email existence.');
+    $activation = $mailLink;
+    $expect(is_string($activation), 'Public activation for a pending owner must issue a link.');
+    $expect(str_contains($confirmLink($activation, ['password' => 'fixture-password', 'confirm' => 'different-password']),
+        'deux fois'), 'Activation must validate password confirmation.');
+    $expect(str_contains($confirmLink($activation, ['password' => 'fixture-password', 'confirm' => 'fixture-password']),
+        'L’opération a réussi'), 'A valid owner activation must set the password.');
+    $expect(str_contains($browser('GET', $activation, 200), 'déjà été utilisé'), 'Activation link can be reused.');
+    $activeOwnerToken = $login($pendingAddress['email']);
+    $activeProfile = $request('GET', '/api/me', $activeOwnerToken, [200]);
+    $expect($activeProfile['proprietaire']['id'] === $pendingId, 'Owner activation changed the business ID.');
+    $request('GET', '/api/appartements/'.$pendingApartment['id'], $activeOwnerToken, [200]);
+    $request('GET', '/api/locations/'.$pendingBooking['id'], $activeOwnerToken, [200]);
+    $request('GET', '/api/appartements/'.$pendingApartment['id'], $tokenA, [404]);
+    $request('POST', $pendingIri.'/invitation', $staffToken, [404]);
+
+    $browserIp = $testIp;
     $registration = ['email' => 'new.staff+'.bin2hex(random_bytes(6)).'@example.test', 'password' => 'fixture-password',
         'prenom' => 'Prénom', 'nom' => 'Fictif', 'telephone' => '0102030405', 'codeSynchro' => 'FOUNDER-FIXTURE'];
     $request('POST', '/api/register', null, [201], $registration);

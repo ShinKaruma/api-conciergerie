@@ -90,6 +90,18 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     #[ORM\Column(nullable: true)]
     public ?\DateTimeImmutable $registrationUntil = null;
 
+    #[ORM\Column(options: ['default' => false])]
+    public bool $activationPending = false;
+
+    #[ORM\Column(options: ['default' => false])]
+    public bool $ownerInvitationsAllowed = false;
+
+    #[ORM\Column(length: 180, nullable: true)]
+    public ?string $professionalEmail = null;
+
+    #[ORM\Column(length: 255, nullable: true)]
+    public ?string $professionalPhone = null;
+
     public function getId(): ?int
     {
         return $this->id;

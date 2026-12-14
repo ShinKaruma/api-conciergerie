@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Dto\ProfessionalContact;
 use App\Entity\AccessRequest;
 use App\Entity\Conciergerie;
 use App\Entity\CommercialEvent;
@@ -88,19 +89,57 @@ final class PlatformController extends AbstractController
                 $error = $exception->getMessage();
             }
         }
-        $accounts = $id === null ? [] : $em->getRepository(User::class)->findBy(['conciergerie' => $id], ['id' => 'ASC']);
+        $staff = $id === null ? [] : $em->createQuery(
+            "SELECT u.id, u.nom, u.prenom, u.emailVerified, u.ownerInvitationsAllowed FROM ".User::class." u
+            JOIN u.concierge c WHERE IDENTITY(u.conciergerie) = :agency AND u.typeUser = 'CONCIERGE' ORDER BY u.id"
+        )->setParameter('agency', $id)->getArrayResult();
         $db = $em->getConnection();
         $volumes = $id === null ? [] : [
-            'Concierges' => count(array_filter($accounts, static fn (User $u) => $u->getTypeUser() === 'CONCIERGE')),
-            'Propriétaires' => count(array_filter($accounts, static fn (User $u) => $u->getTypeUser() === 'PROPRIETAIRE')),
+            'Concierges' => count($staff),
+            'Propriétaires' => $em->getRepository(User::class)->count(['conciergerie' => $id, 'typeUser' => 'PROPRIETAIRE']),
             'Appartements' => $db->fetchOne('SELECT COUNT(*) FROM appartement a JOIN proprietaire p ON p.id=a.id_proprietaire JOIN "user" u ON u.id=p.id_user WHERE u.conciergerie_id=?', [$id]),
             'Locations' => $db->fetchOne('SELECT COUNT(*) FROM location l JOIN appartement a ON a.id=l.appartement_id JOIN proprietaire p ON p.id=a.id_proprietaire JOIN "user" u ON u.id=p.id_user WHERE u.conciergerie_id=?', [$id]),
         ];
 
         return $this->render('platform/agency.html.twig', [
             'agency' => $agency, 'plans' => Conciergerie::PLANS, 'states' => Conciergerie::STATES,
-            'accounts' => $accounts, 'volumes' => $volumes, 'error' => $error,
+            'staff' => $staff, 'volumes' => $volumes, 'error' => $error,
         ], new Response(status: $error === null ? 200 : 422));
+    }
+
+    #[Route('/agencies/{id}/concierges/{userId}/owner-invitations', name: 'platform_owner_invitations',
+        requirements: ['id' => '\d+', 'userId' => '\d+'], methods: ['POST'])]
+    public function ownerInvitations(int $id, int $userId, Request $request, EntityManagerInterface $em): Response
+    {
+        $this->denyAccessUnlessGranted('ROLE_PLATFORM_ADMIN');
+        $action = $request->request->getString('action');
+        if (!in_array($action, ['grant', 'revoke'], true)
+            || !$this->isCsrfTokenValid("owner-invitations:$id:$userId:$action", $request->request->getString('_token'))) {
+            throw $this->createAccessDeniedException();
+        }
+        $actor = $this->getUser();
+        assert($actor instanceof PlatformAdmin);
+
+        $em->wrapInTransaction(function () use ($em, $actor, $id, $userId, $action): void {
+            $user = $em->createQuery("SELECT u FROM ".User::class." u JOIN u.concierge c
+                WHERE u.id = :user AND IDENTITY(u.conciergerie) = :agency AND u.typeUser = 'CONCIERGE'")
+                ->setParameters(['user' => $userId, 'agency' => $id])->setLockMode(LockMode::PESSIMISTIC_WRITE)
+                ->getOneOrNullResult();
+            if (!$user instanceof User) {
+                throw $this->createNotFoundException();
+            }
+            $allowed = $action === 'grant';
+            $before = $user->ownerInvitationsAllowed;
+            if ($allowed === $before) {
+                return;
+            }
+            $user->ownerInvitationsAllowed = $allowed;
+            $em->persist(new CommercialEvent($user->getConciergerie(), $actor,
+                $allowed ? 'OWNER_INVITATIONS_GRANTED' : 'OWNER_INVITATIONS_REVOKED',
+                ['userId' => $userId, 'before' => $before, 'after' => $allowed]));
+        });
+
+        return $this->redirectToRoute('platform_agency', ['id' => $id], Response::HTTP_SEE_OTHER);
     }
 
     private function saveAgency(Conciergerie $agency, Request $request, EntityManagerInterface $em, bool $isNew): void
@@ -116,6 +155,18 @@ final class PlatformController extends AbstractController
             || ($billing !== '' && (strlen($billing) > 180 || !filter_var($billing, FILTER_VALIDATE_EMAIL)))) {
             throw new \InvalidArgumentException('Vérifiez les données de la conciergerie.');
         }
+        try {
+            $professionalEmail = $input->has('professional_email')
+                ? ProfessionalContact::email($input->getString('professional_email')) : $agency->professionalEmail;
+            $professionalPhone = $input->has('professional_phone')
+                ? ProfessionalContact::phone($input->getString('professional_phone')) : $agency->professionalPhone;
+        } catch (\InvalidArgumentException $exception) {
+            throw new \InvalidArgumentException($exception->getMessage() === 'invalid_professional_phone'
+                ? 'Vérifiez le téléphone général.' : 'Vérifiez l’adresse email générale.');
+        }
+        $directoryChanged = $professionalEmail !== $agency->professionalEmail || $professionalPhone !== $agency->professionalPhone;
+        $agency->professionalEmail = $professionalEmail;
+        $agency->professionalPhone = $professionalPhone;
         if ($isNew && $mode === 'keep') $mode = 'generate';
         $code = match ($mode) {
             'generate' => strtoupper(bin2hex(random_bytes(12))),
@@ -150,6 +201,7 @@ final class PlatformController extends AbstractController
             'trialEndsOn' => $agency->trialEndsOn?->format('Y-m-d'),
             'regularizeThrough' => $agency->regularizeThrough?->format('Y-m-d'),
             'registrations' => $agency->acceptingRegistrations,
+            'directoryContactsChanged' => $directoryChanged,
         ], $amount));
     }
 
