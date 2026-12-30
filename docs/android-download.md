@@ -65,17 +65,52 @@ conserver des protections au niveau du CDN, car les hits n’atteignent pas Ngin
 
 Construire l’APK release depuis `dev` avec la clé de distribution existante
 et transférer le fichier signé dans un répertoire de dépôt hors publication.
-Sur l’hôte de publication, mettre Python 3.11+ et les outils Android SDK
-`apksigner` et `aapt2` dans le PATH. Le SHA-256 du certificat est public et doit
-provenir de la référence approuvée, indépendamment de l’APK à publier.
+Le SHA-256 du certificat est public et doit provenir de la référence
+approuvée, indépendamment de l’APK à publier. Avant de publier, vérifier
+l’empreinte du fichier transféré par rapport à celle du build et tester
+l’installation par-dessus la version stable sur un appareil de recette.
+
+### Publication Docker (recommandée)
+
+Construire une fois l’image d’outils sur l’hôte Docker, depuis la racine du
+dépôt. Le Dockerfile est lu sur stdin, sans envoyer le dépôt comme contexte
+de build. Les paquets Android et Java restent à l’intérieur de l’image.
+
+```sh
+sudo docker build -t concierway-android-publisher:1 - < tools/android-publisher.Dockerfile
+sudo docker run --rm --network none --entrypoint sh concierway-android-publisher:1 \
+    -c 'python3 --version; apksigner --version; aapt2 version'
+```
+
+Pour chaque version, appeler le wrapper avec l’APK déposée hors du répertoire
+public, le répertoire de distribution réel et le certificat approuvé :
+
+```sh
+sudo bash tools/publish_android_release_docker.sh \
+    /chemin/de/depot/app-release.apk /chemin/de/distribution \
+    --certificate-sha256 EMPREINTE_PUBLIQUE_APPROUVEE
+```
+
+Le wrapper utilise uniquement l’image locale. Il monte le script de
+publication et l’APK en lecture seule et le répertoire de distribution en
+écriture. Le conteneur est éphémère, sans réseau ni port exposé, et son
+système de fichiers est en lecture seule en dehors de la distribution et
+d’un répertoire temporaire en mémoire. Aucun redémarrage de l’API ou du
+gateway n’est nécessaire. Le wrapper peut être testé sur un poste Linux, sans
+Docker, avec `python3 tests/android_release_docker_smoke.py`.
+
+### Publication native (alternative)
+
+Si Python 3.11+ et les outils `apksigner` et `aapt2` sont déjà installés :
 
 ```sh
 python3 tools/publish_android_release.py /chemin/de/depot/app-release.apk docker/workshop/downloads --certificate-sha256 EMPREINTE_PUBLIQUE_APPROUVEE
 ```
 
 Utiliser le répertoire réel configuré dans Compose si le chemin par défaut
-a été remplacé. Le script contrôle le paquet Android, la signature, le type
-de build et la progression du code de version. Il vérifie et copie l’APK
+a été remplacé. Dans les deux méthodes, le même script Python contrôle
+le paquet Android, la signature, le type de build et la progression du code
+de version. Il vérifie et copie l’APK
 dans un répertoire de préparation local avant de renommer le fichier puis
 le manifeste. Aucune reconstruction n’est nécessaire pour les publications
 suivantes. Une interruption brutale peut laisser le répertoire vide
